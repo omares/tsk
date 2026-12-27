@@ -1,0 +1,87 @@
+{
+  "run_id": "run-5",
+  "repo": "smarzban/tsk",
+  "target": "/agent/repos/tsk",
+  "source_ref": {
+    "commit": "1162f475f4781454fa99177367dffe8283b28f62",
+    "branch": "main",
+    "worktree_dirty": false,
+    "delta_from": "d5b1e7f3cef1d7f70569573c99b52e928f70811f",
+    "delta_to": "1162f475f4781454fa99177367dffe8283b28f62"
+  },
+  "profile": "standard",
+  "scope": "scoped delta d5b1e7f3cef1d7f70569573c99b52e928f70811f..1162f475f4781454fa99177367dffe8283b28f62 plus code those commits touch, and revalidation of ui.paint.project-basename.c0 and windows-state-dir-acl",
+  "scope_paths": [
+    "crates/tsk-transport",
+    "crates/tsk-cli/src/cli/serve",
+    "crates/tsk-cli/src/cli/join.rs",
+    "crates/tsk-cli/src/cli/runner.rs",
+    "crates/tsk-cli/src/cli/home",
+    "crates/tsk-store",
+    "crates/tsk-dispatch/src/dispatch/exec",
+    "crates/tsk-tui-ui/src/ui",
+    "crates/tsk-domain",
+    "site/vercel.json",
+    "site/src/scripts/board-demo.js",
+    ".github/workflows"
+  ],
+  "budget": null,
+  "execution_policy": "sandboxed-source-and-local-only",
+  "selected_companion_files": [
+    "WEB-PROTOCOL-AND-AUTH.md",
+    "PROTOCOLS-RPC-AND-MESSAGING.md",
+    "DESKTOP-MOBILE-AND-LOCAL-IPC.md",
+    "DATA-ISOLATION-AND-LIFECYCLE.md",
+    "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md",
+    "CLIENT-SIDE.md",
+    "SUPPLY-CHAIN-AND-RELEASE.md",
+    "CLOUD-AND-DEPLOYMENT.md"
+  ],
+  "prior_run_paths": [
+    "/home/ubuntu/security-audit-skill/tsk/run-5/prior/coverage-ledger.json",
+    "/home/ubuntu/security-audit-skill/tsk/run-5/prior/findings.json",
+    "/home/ubuntu/security-audit-skill/tsk/run-5/prior/architecture.md",
+    "origin/security-audit/2026-11-18@82fddc5f678e12a33313db3719d2092f7396f9af"
+  ],
+  "prior_source_ref": "d5b1e7f3cef1d7f70569573c99b52e928f70811f",
+  "prior_audit_commit": "82fddc5f678e12a33313db3719d2092f7396f9af",
+  "threat_model": null,
+  "shared_file_owners": {
+    "run-metadata.json": "parent",
+    "architecture.md": "parent",
+    "coverage-ledger.json": "parent",
+    "findings.json": "parent",
+    "REPORT.md": "parent",
+    "FINDINGS-DETAIL.md": "parent",
+    "NEEDS-VALIDATION.md": "parent"
+  },
+  "run_status": "complete",
+  "parent_agent_id": "bc-05c4cd17-ad53-5713-a106-61f16086b172",
+  "sandbox": {
+    "user_namespace_net": true,
+    "user_namespace_mount": true,
+    "cargo_present": true,
+    "installed_rustc": "1.83.0",
+    "pinned_toolchain": "1.96.0",
+    "crate_registry_present": false,
+    "target_dir_present": false,
+    "target_execution": "blocked_no_offline_crate_registry_and_toolchain_mismatch"
+  },
+  "agents_spent": {
+    "reconnaissance": 4,
+    "hunters": 8,
+    "critics": 3,
+    "phase3_verifiers": 5,
+    "phase5_verifiers": 3,
+    "total": 23
+  },
+  "critics": {
+    "wave1_post": "nine missing units accepted; resolved_prior_leads ignored because both leads remain needs_validation",
+    "wave2_post": "stop",
+    "final_clean": "stop"
+  },
+  "phase5": {
+    "ui.paint.project-basename.c0": "verified",
+    "windows-state-dir-acl": "verified after discarding a prose-wrapped first reply"
+  }
+}

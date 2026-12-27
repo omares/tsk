@@ -1,0 +1,155 @@
+[
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "ui.paint.project-basename.c0",
+    "title": "Untitled project basename may reach the TUI buffer without terminal_text on group headers and wide task state",
+    "description": "For projects without a stored title, ProjectNames::name falls back to project_basename. That string becomes the group label via group_key and the project segment of task_header_state via project_name, then is copied into Line spans in paint_group_header and draw_task_column. Those call sites do not use terminal_text or present_line on the basename. bound_line returns the line unchanged when it fits. put_line_at writes span graphemes into a ratatui_core Buffer. Actual tty emission is not implemented in this tree.",
+    "claimed_root_cause": "Some board paint paths embed the raw project folder name (from project_basename) in Span text while skipping terminal_text and present_line, so C0 control scalars in the stored path basename are not escaped before buffer painting.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "crates/tsk-domain/src/scope.rs",
+        "line": 417,
+        "scope": "ProjectNames::name",
+        "description": "Untitled projects use title(path).unwrap_or_else(|| project_basename(path)); basename is the last path component with no control-character filtering."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-domain/src/queue.rs",
+        "line": 1706,
+        "scope": "group_key",
+        "description": "GroupBy::Project sets the painted label to names.name(path).to_string() for bucket group labels."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-tui-ui/src/ui/board/draw/verbs.rs",
+        "line": 610,
+        "scope": "task_header_state",
+        "description": "Wide task header state formats model.project_name(path), which calls ProjectNames::name, into the status and project string."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-tui-ui/src/ui/render/projects_index.rs",
+        "line": 503,
+        "scope": "paint_group_header",
+        "description": "Group header copies the label into a Span with no terminal_text or present_line on the word."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-tui-ui/src/ui/render/frame.rs",
+        "line": 272,
+        "scope": "draw_task_column",
+        "description": "Header state slot uses a Span of header.state; only the title uses present_line, not the project segment."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-tui-ui/src/ui/render/primitives.rs",
+        "line": 242,
+        "scope": "bound_line",
+        "description": "When line.width() is at most max_width, bound_line returns the Line unchanged and does not call present_line."
+      },
+      {
+        "kind": "sink",
+        "file": "crates/tsk-tui-ui/src/ui/render/primitives.rs",
+        "line": 26,
+        "scope": "put_line_at",
+        "description": "put_line_at paints the Line into the frame Buffer; ratatui_core tty output is external to this repository."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "crates/tsk-domain/src/scope.rs",
+        "line": 354,
+        "description": "project_basename returns last_component only; no sanitization."
+      },
+      {
+        "file": "crates/tsk-domain/src/text.rs",
+        "line": 13,
+        "description": "terminal_text documents C0/C1 escaping but is not invoked on the group-header or task-state paths cited."
+      },
+      {
+        "file": "crates/tsk-tui-ui/src/ui/mod.rs",
+        "line": 30,
+        "description": "present_line calls escape_terminal_text; used for titles, not for paint_group_header word or task header state."
+      },
+      {
+        "file": "crates/tsk-tui-ui/src/ui/board/model/project_picker.rs",
+        "line": 283,
+        "description": "project_option_label uses terminal_text on file names; header and group paths do not."
+      },
+      {
+        "file": "crates/tsk-tui-ui/src/ui/render/list_build.rs",
+        "line": 335,
+        "description": "group.label from the queue is passed directly into paint_group_header."
+      }
+    ],
+    "blockers": [
+      "Buffer-to-tty drawing lives in ratatui_core, not observable in this repository source.",
+      "This host cannot compile the crate offline, so no local pty capture was taken."
+    ],
+    "validation_plan": {
+      "local": "With a cached toolchain and a pty, create a Unix directory whose name contains U+001B, initialize Git there, open it as an untitled project, add a task, and use a wide frame with project grouping. Capture the task-column state cell and the project group-header cell while both lines fit. Compare those bytes with the visible escape terminal_text would emit. Repeat with the column narrower than the state line.",
+      "deployment": "On an owner-controlled Herdr pane, open a throwaway untitled project whose folder name contains U+001B if the OS allows that name, and record whether the board pane shows the escaped form or a raw control effect."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "windows-state-dir-acl",
+    "title": "Windows state files inherit the parent directory DACL",
+    "description": "On Windows, default_state_dir resolves under LOCALAPPDATA or USERPROFILE, ensure_private_dir only rejects reparse points and calls create_dir_all without setting a directory DACL, and tighten_file is a no-op. Saves write tsk.json through create_private_file (Unix mode only), so the live document and state directory keep inherited ACLs. Secret state files use write_secret_file and create_owner_only_file, which applies a protected owner-only DACL via owner_only::create_new; that path does not cover tsk.json or the directory.",
+    "claimed_root_cause": "Windows permission helpers compile to plain create or copy except create_owner_only_file; neither ensure_private_dir nor tighten_file applies an explicit DACL on the state directory or tsk.json, so NTFS inherits ACLs from the parent folder.",
+    "trace": [
+      {
+        "kind": "entrypoint",
+        "file": "crates/tsk-store/src/store.rs",
+        "line": 1688,
+        "scope": "default_state_dir",
+        "description": "Chooses the Windows state path LOCALAPPDATA\\tsk, USERPROFILE\\.tsk, or a relative fallback before any directory is created or tightened."
+      },
+      {
+        "kind": "propagation",
+        "file": "crates/tsk-store/src/fsperm.rs",
+        "line": 39,
+        "scope": "ensure_private_dir",
+        "description": "On Windows, rejects reparse ancestors and creates the path; only Unix runs tighten_private_dir. No directory DACL is set."
+      },
+      {
+        "kind": "sink",
+        "file": "crates/tsk-store/src/fsperm.rs",
+        "line": 441,
+        "scope": "tighten_file",
+        "description": "Off Unix, tighten_file ignores the path. Saves still call it for tsk.json, so Windows leaves file ACLs unchanged."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "crates/tsk-store/src/fsperm.rs",
+        "line": 266,
+        "description": "create_private_file uses private_file_options with Unix mode 0600 only; Windows opens with the inherited ACL, unlike create_owner_only_file."
+      },
+      {
+        "file": "crates/tsk-store/src/store.rs",
+        "line": 361,
+        "description": "StdFilesystem::create_file routes durable saves to create_private_file, not create_owner_only_file."
+      },
+      {
+        "file": "crates/tsk-store/src/agents.rs",
+        "line": 364,
+        "description": "write_secret_file passes create_owner_only_file into replace_state_file, so an explicit DACL exists only for secret files."
+      },
+      {
+        "file": "crates/tsk-store/src/fsperm.rs",
+        "line": 9,
+        "description": "Module docs state non-Unix helpers are plain create or copy except create_owner_only_file for secrets."
+      }
+    ],
+    "blockers": [
+      "This audit runs on Linux; the Windows inherited DACL on the created state directory and tsk.json cannot be observed on this host.",
+      "Source still does not set an owner-only DACL on the state directory or tsk.json."
+    ],
+    "validation_plan": {
+      "local": "On a Windows NTFS host, set TSK_STATE_DIR to a fresh folder, run tsk so it saves, then inspect ACLs with icacls or Get-Acl on the state directory and tsk.json. Compare with a secret file written via write_secret_file.",
+      "deployment": "On an installed Windows copy, record Get-Acl for the default state directory and tsk.json and whether a second non-admin account can read them."
+    }
+  }
+]
