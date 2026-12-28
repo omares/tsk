@@ -6,6 +6,18 @@
 
 A terminal task board for you and your agents: one shared queue, a TUI for you, a CLI for them.
 
+## In this fork
+
+This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these features on top, each proposed upstream:
+
+- **Review diff:** `i` or `tsk diff T12` opens a task's changes in your own diff tool ([#391](https://github.com/smarzban/tsk/pull/391)).
+- **Quick-add completion:** complete projects, threads, assignees, branches, and tasks while you type, with short signs such as `@claude` and `#auth` ([#392](https://github.com/smarzban/tsk/pull/392)).
+- **Pull request setting:** agents are asked for a pull request only when the repository has a remote, or never with `pull_request = "off"` ([#393](https://github.com/smarzban/tsk/pull/393)).
+
+The install commands below install upstream tsk, without these features. For this fork, run `cargo build --release` in a checkout.
+
+## About tsk
+
 | Runs in | Open the board | Quick capture | Dispatch agents |
 | --- | --- | --- | --- |
 | [Herdr](https://herdr.dev) | `prefix+t` | `prefix+a` | ✓ |
