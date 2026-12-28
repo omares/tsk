@@ -144,6 +144,7 @@ fn cleaned_dispatch_again_recreates_removed_and_retained_branches() {
         .expect("dispatch");
         let mut clean = FakeHost {
             cleanup: Some(CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,

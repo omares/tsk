@@ -267,6 +267,7 @@ pub fn cleaned_merged(
     let (worktree, worktree_detail) = match result.worktree {
         WorktreeCleanup::Removed => ("removed", "removed"),
         WorktreeCleanup::Missing => ("missing", "already gone"),
+        WorktreeCleanup::InPlace => ("kept", "the project folder, kept"),
     };
     let branch = match result.branch {
         BranchCleanup::Removed => "removed",
@@ -366,7 +367,9 @@ pub fn prompt_preview(preview: PromptPreview) -> CliOutput {
         terminal_text(&preview.env_names.join(", ")),
     );
     if let Some(worktree) = &preview.worktree {
-        let source = if !preview.predicted {
+        let source = if preview.in_place {
+            " (the project folder; a line !worktree in the notes asks for a worktree)"
+        } else if !preview.predicted {
             ""
         } else {
             match preview.worktree_source {
@@ -379,7 +382,9 @@ pub fn prompt_preview(preview: PromptPreview) -> CliOutput {
         };
         stdout.push_str(&format!("worktree: {}{source}\n", terminal_text(worktree)));
     }
-    if preview.cleaned {
+    if preview.cleaned && preview.in_place {
+        stdout.push_str("previous dispatch was cleaned: --again works on the recorded branch\n");
+    } else if preview.cleaned {
         stdout.push_str(
             "previous dispatch was cleaned: --again recreates the worktree here on the recorded branch\n",
         );

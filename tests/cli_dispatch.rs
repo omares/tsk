@@ -439,6 +439,7 @@ fn clean_cli_help_and_success_report_each_removed_resource() {
 
     let mut host = FakeHost {
         inspection: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             warning: None,
             base_available: true,
@@ -3958,6 +3959,7 @@ fn launch_shims(repo: &CleanupRepo, made_worktree: &str, opened_tab: &str) -> (P
          printf '%s' \"$4\" | sed 's/.*\"cwd\":\"\\([^\"]*\\)\".*/\\1/' > \"$root/cwd.$n\"\n\
          {opened_tab}\n\
          printf '{{\"window_id\":\"window:%s\",\"block_ids\":[\"block:%s\"],\"revision\":1}}' $n $n ;;\n\
+         'window ls '*) printf '{{\"session_id\":\"session:mine\",\"windows\":[{{\"window_id\":\"window:1\"}}]}}' ;;\n\
          'session ls --json') printf '{{\"sessions\":[{{\"session_id\":\"session:mine\"}}]}}' ;;\n\
          'block ls -s') n=0; sep=''; printf '{{\"blocks\":['\n\
          [ ! -e \"$tabs\" ] || while read -r _; do n=$((n+1))\n\
@@ -4033,6 +4035,40 @@ fn a_dispatch_killed_midway_is_picked_up_by_the_next() {
         assert_eq!(again.code, Some(1), "{again:?}");
         assert!(again.stderr.contains("already-dispatched"), "{again:?}");
     }
+}
+
+/// Without a worktree the agent of an interrupted launch is found again in the project folder,
+/// and `tsk clean` only closes its tab.
+#[cfg(unix)]
+#[test]
+fn a_killed_dispatch_in_the_project_folder_is_picked_up_and_cleaned() {
+    let rex = [("REX_SESSION", "session:mine")];
+    let repo = CleanupRepo::new();
+    let state = saved_dispatch(&repo);
+    assigned_task(&repo, &state, &[]);
+    fs::write(
+        state.join("config.toml"),
+        "[dispatch]\ncheckout = \"branch\"\n[agent.implementer]\ncommand = [\"true\"]\n",
+    )
+    .expect("config");
+    let killed = format!("{LAUNCHER_RUNS}\n{KILL_ONCE}");
+    let (bin, tabs) = launch_shims(&repo, "", &killed);
+    let run = |args: &[&str]| tsk_with_path(&state, &bin, &rex, args);
+    assert_eq!(run(&["dispatch", "T2"]).code, None, "killed");
+    let head = || repo.git(&["symbolic-ref", "--short", "HEAD"]);
+    assert_eq!(head().trim(), "tsk/t2-for-the-agent");
+
+    let next = run(&["dispatch", "T2"]);
+    assert_eq!(next.code, Some(0), "{next:?}");
+    assert!(next.stderr.contains("launched nothing new"), "{next:?}");
+    assert_eq!(fs::read_to_string(&tabs).expect("tabs"), "tab\n");
+
+    fs::write(repo.project.join("unsaved.txt"), "mine").expect("work");
+    let clean = run(&["clean", "T2"]);
+    assert_eq!(clean.code, Some(0), "{clean:?}");
+    assert!(clean.stderr.is_empty(), "{clean:?}");
+    assert_eq!(head().trim(), "tsk/t2-for-the-agent");
+    assert!(repo.project.join("unsaved.txt").exists());
 }
 
 /// Git locks a worktree while it creates it, and goes on after tsk was killed. Half a checkout is

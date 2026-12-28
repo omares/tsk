@@ -47,6 +47,10 @@ pub struct CleanupInspection {
     /// The recorded path is a non-root worktree registered to the project, and any Herdr
     /// workspace selected by id names that same checkout.
     pub target_matches: bool,
+    /// The dispatch works in the project's own folder: cleanup closes its workspace, and neither
+    /// removes the folder nor deletes the branch.
+    #[serde(default)]
+    pub in_place: bool,
 }
 
 /// Longest a board `y` waits for its card's background merged check: the bounded fetch
@@ -113,6 +117,8 @@ impl MergeCheck {
 pub enum WorktreeCleanup {
     Removed,
     Missing,
+    /// The project's own folder, left as it is.
+    InPlace,
 }
 
 /// What cleanup did with the dispatch's Herdr workspace.
@@ -160,6 +166,8 @@ pub enum BranchRetentionReason {
     /// GitHub merged the branch's PR into another branch than the recorded base; the
     /// cleanup result's `remote` names that branch.
     PrMergedIntoOtherBase,
+    /// The dispatch worked in the project's own folder, whose branches are the user's.
+    InPlace,
 }
 
 impl BranchRetentionReason {
@@ -178,6 +186,7 @@ impl BranchRetentionReason {
             Self::RemoteUnreachable => "offline",
             Self::PrMergedNewerCommits => "newer commits",
             Self::PrMergedIntoOtherBase => "merged elsewhere",
+            Self::InPlace => "in the project folder",
         }
     }
 
@@ -190,6 +199,7 @@ impl BranchRetentionReason {
             Self::Advanced => "branch changed during cleanup".into(),
             Self::NoRecordedBase => "no recorded base; branch retained".into(),
             Self::MissingWorktree => "worktree already missing; branch retained".into(),
+            Self::InPlace => "in the project folder, which cleanup leaves as it is".into(),
             Self::BranchUnavailable => "branch no longer available".into(),
             Self::AncestryCheckTimedOut => {
                 "ancestry check timed out after the worktree was removed; branch retained".into()
@@ -252,13 +262,15 @@ pub struct CleanupResult {
 
 impl CleanupResult {
     /// What this cleanup did, as the task's history records it.
-    pub fn outcome(&self) -> crate::domain::CleanupOutcome {
+    /// `None` when it had no worktree to remove.
+    pub fn outcome(&self) -> Option<crate::domain::CleanupOutcome> {
         use crate::domain::CleanupOutcome;
-        match (self.worktree, self.branch) {
+        Some(match (self.worktree, self.branch) {
+            (WorktreeCleanup::InPlace, _) => return None,
             (WorktreeCleanup::Missing, _) => CleanupOutcome::Missing,
             (WorktreeCleanup::Removed, BranchCleanup::Removed) => CleanupOutcome::Removed,
             (WorktreeCleanup::Removed, BranchCleanup::Kept) => CleanupOutcome::BranchKept,
-        }
+        })
     }
 }
 

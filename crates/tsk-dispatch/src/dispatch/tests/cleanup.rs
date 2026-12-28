@@ -148,6 +148,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
         (
             "dirty",
             CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -166,6 +167,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
         (
             "unmerged",
             CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -184,6 +186,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
         (
             "merged",
             CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -202,6 +205,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
         (
             "missing",
             CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -344,6 +348,7 @@ fn cleanup_refuses_a_mismatched_removal_target_without_host_or_domain_mutation()
     let before = state.clone();
     let mut host = FakeHost {
         cleanup: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             warning: None,
             base_available: true,
@@ -572,7 +577,8 @@ fn system_inspection_converges_a_pruned_missing_worktree_before_the_registration
         "a missing worktree converges, it is not a mismatch"
     );
 
-    // The project root is never a removal target, whatever git lists.
+    // The project root is never a removal target, whatever git lists: a dispatch there worked in
+    // place, and cleanup leaves the folder.
     let root_record = Dispatch {
         worktree: project.to_string_lossy().into_owned(),
         ..record
@@ -580,7 +586,7 @@ fn system_inspection_converges_a_pruned_missing_worktree_before_the_registration
     let inspection = SystemDispatchHost::in_state_dir(root.join("state"))
         .inspect_cleanup(&project, &root_record, HostKind::Standalone)
         .expect("inspect root");
-    assert!(!inspection.target_matches);
+    assert!(inspection.in_place && !inspection.dirty, "{inspection:?}");
 
     // Inside Herdr these early answers never asked about the workspace, so they must
     // not read as an already closed one.
@@ -596,7 +602,11 @@ fn system_inspection_converges_a_pruned_missing_worktree_before_the_registration
         let inspection = SystemDispatchHost::in_state_dir(root.join("state"))
             .inspect_cleanup(&project, record, HostKind::Herdr)
             .expect("inspect early answer");
-        assert!(!inspection.target_matches, "{}", record.worktree);
+        assert_eq!(
+            inspection.target_matches, inspection.in_place,
+            "{}",
+            record.worktree
+        );
         assert_eq!(
             untouched_workspace(HostKind::Herdr, &inspection),
             WorkspaceCleanup::Kept,

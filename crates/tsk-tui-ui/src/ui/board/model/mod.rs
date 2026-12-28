@@ -206,6 +206,8 @@ pub struct BoardModel {
     preview_form: std::cell::RefCell<Option<PreviewForm>>,
     /// Person names removed from the assignee picker, from the store.
     pub(super) hidden_assignees: BTreeSet<String>,
+    /// Tasks whose dispatch works, or worked, in the project's own folder.
+    pub(in crate::ui::board) worked_in_folder: HashSet<Uuid>,
     /// Defined profile names loaded once for this session.
     pub(super) agent_names: Vec<String>,
     pub(super) this_repo: Option<PathBuf>,
@@ -390,6 +392,7 @@ impl BoardModel {
             gesture: MouseGestureState::default(),
             preview_form: std::cell::RefCell::new(None),
             hidden_assignees: BTreeSet::new(),
+            worked_in_folder: HashSet::new(),
             agent_names: Vec::new(),
             this_repo: this_repo.clone(),
             default_branches: DefaultBranchCache::default(),
@@ -545,6 +548,23 @@ impl BoardModel {
         }
         self.drop_stale_view();
         self.hidden_assignees = state.hidden_assignees().clone();
+        self.worked_in_folder = state
+            .tasks()
+            .iter()
+            .filter(|task| {
+                let record = task.dispatch.as_ref().filter(|record| record.env.is_none());
+                // Text only, on every sync: looking a local project up would ask the disk.
+                record.is_some_and(|record| match &task.scope {
+                    TaskScope::Project { path } if crate::scope::is_neutral_project_key(path) => {
+                        let folders = state.checkouts_for(&task.scope, None);
+                        folders.contains(&record.worktree.as_str())
+                    }
+                    TaskScope::Project { path } => *path == record.worktree,
+                    TaskScope::Global => false,
+                })
+            })
+            .map(|task| task.id)
+            .collect();
         if self
             .chrome
             .undo_hint

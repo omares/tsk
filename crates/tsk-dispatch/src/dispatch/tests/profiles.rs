@@ -924,6 +924,7 @@ fn dispatch_records_and_reuses_the_creation_base_while_legacy_cleanup_keeps_the_
             .expect("legacy dispatch");
         let mut cleanup = FakeHost {
             cleanup: Some(CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,

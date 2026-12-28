@@ -291,6 +291,8 @@ pub fn add_help() -> CliOutput {
                         "dispatch from this existing branch of the project",
                     ),
                     ("--clear-base", "dispatch from the project's default branch"),
+                    ("--worktree", "work in a worktree: adds a line !worktree to the notes"),
+                    ("--branch", "work on a branch in the project folder: adds a line !branch to the notes"),
                     ("--env <name>", "run on this joined machine, by its name on the board"),
                     ("--clear-env", "run where the project does"),
                     (

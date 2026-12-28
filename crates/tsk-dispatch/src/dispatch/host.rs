@@ -135,6 +135,28 @@ impl HostKind {
         }
     }
 
+    /// [`Self::workspace_open_on`] for a dispatch in the project's own folder. A plain Herdr
+    /// workspace names no checkout, and its id may be another one's by now: a pane that is
+    /// labelled for the task says that it is still the agent's.
+    pub(super) fn workspace_open_in_place(
+        self,
+        cli: &Path,
+        record: &Dispatch,
+        project: &Path,
+    ) -> bool {
+        if self != Self::Herdr {
+            return self.workspace_open_on(cli, &record.session, project);
+        }
+        let Some(agent) = super::naming::agent_prefix_of_branch(&record.branch) else {
+            return false;
+        };
+        match super::system::herdr::herdr_pane_list(cli, &record.session) {
+            Ok(list) => super::system::herdr::herdr_has_pane_labelled(&list, &agent),
+            Err(super::RootPaneError::WorkspaceGone(_)) => false,
+            Err(super::RootPaneError::Failed(_)) => true,
+        }
+    }
+
     /// Refuse a relaunch into the workspace `workspace_id` while it is open on another checkout
     /// than `worktree`. One that is closed gets a new workspace.
     ///

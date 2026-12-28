@@ -8,10 +8,11 @@ A terminal task board for you and your agents: one shared queue, a TUI for you, 
 
 ## In this fork
 
-This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these features on top, each proposed upstream:
+This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these features on top. Those with a link are proposed upstream:
 
 - **Review diff:** `i` or `tsk diff T12` opens a task's changes in your own diff tool ([#391](https://github.com/smarzban/tsk/pull/391)).
 - **Quick-add completion:** complete projects, threads, assignees, branches, and tasks while you type, with short signs such as `@claude` and `#auth` ([#392](https://github.com/smarzban/tsk/pull/392)).
+- **Worktree or branch:** an agent works in a worktree, or on a branch in your project folder with `!branch` in the task's notes. `checkout = "branch"` makes that the default, and `!worktree` then asks for a worktree. Only in this fork.
 - **Pull request setting:** agents are asked for a pull request only when the repository has a remote, or never with `pull_request = "off"` ([#393](https://github.com/smarzban/tsk/pull/393)).
 
 The install commands below install upstream tsk, without these features. For this fork, run `cargo build --release` in a checkout.
@@ -48,9 +49,9 @@ brings you back. `Enter` opens the task full screen and `Esc` returns.
 
 Define your agents once in `config.toml`, press `@` to assign a task, and press
 `ctrl+s` to start it. Starting an assigned task dispatches it: tsk creates a Git
-worktree and a Herdr workspace or Rex tab for the task and launches the agent
+worktree, or a branch in the project folder if you choose that, and a Herdr workspace or Rex tab for the task and launches the agent
 there. `ctrl+d` marks the task done; on a live dispatch it offers the cleanup card.
-Cleanup closes the workspace or tab and removes the worktree, and deletes the branch
+Cleanup closes the workspace or tab and removes the worktree if there is one, and deletes the branch
 only when it is merged. It never touches uncommitted changes. Dispatch runs in Herdr or
 Rex; on Windows it is a preview. [Dispatch](https://gettsk.sh/docs/dispatch/).
 

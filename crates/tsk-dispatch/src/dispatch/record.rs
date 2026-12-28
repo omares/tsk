@@ -161,7 +161,7 @@ pub fn save_cleaned(
     local: &mut DomainState,
     id: Uuid,
     cleaned: &crate::domain::Dispatch,
-    outcome: crate::domain::CleanupOutcome,
+    outcome: impl Into<Option<crate::domain::CleanupOutcome>>,
 ) -> Result<(), StoreError> {
     let ((), saved) = save_recording(store, local, (), |state, ()| {
         let current = state.get(id).and_then(|task| task.dispatch.as_ref());

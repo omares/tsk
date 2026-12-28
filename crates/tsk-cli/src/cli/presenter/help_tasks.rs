@@ -237,6 +237,10 @@ pub fn dispatch_help() -> CliOutput {
                         "in [dispatch], [project.\"<path>\"], or [agent.<name>]; more specific prompt wins, appends stack",
                     ),
                     (
+                        "checkout",
+                        "in [dispatch] or [project.\"<path>\"]; worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. A line !worktree or !branch in the notes decides for one task",
+                    ),
+                    (
                         "pull_request",
                         "in [dispatch] or [project.\"<path>\"]; auto (default): the default prompt asks for a pull request when the repository has a remote; off: never",
                     ),
@@ -543,6 +547,8 @@ pub fn edit_help() -> CliOutput {
                         "--clear-base",
                         "dispatch from the project's default branch",
                     ),
+                    ("--worktree", "work in a worktree: adds a line !worktree to the notes"),
+                    ("--branch", "work on a branch in the project folder: adds a line !branch to the notes"),
                     ("--env <name>", "run on this joined machine, by its name on the board"),
                     ("--clear-env", "run where the project does"),
                     (

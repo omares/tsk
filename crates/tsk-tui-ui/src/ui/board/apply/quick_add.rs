@@ -198,6 +198,7 @@ fn apply_to_line(
                     return Ok(ArmResult::Handled(IntentOutcome::None));
                 }
             };
+            let notes = lifted.notes().unwrap_or_default();
             let scope = lifted.scope.unwrap_or_else(|| quick_add.scope.clone());
             let snapshot = quick_add.snapshot.as_ref().clone();
             let mut form = BoardForm::capture(
@@ -207,6 +208,7 @@ fn apply_to_line(
                 model.snapshot.archived_projects(),
             );
             form.title = crate::ui::edit::seeded_draft(&lifted.title);
+            form.notes = crate::ui::edit::seeded_draft(&notes);
             form.scope = scope;
             form.thread =
                 crate::ui::edit::seeded_draft(lifted.thread.as_deref().unwrap_or_default());
@@ -264,13 +266,14 @@ pub(super) fn quick_add_save(
             return Ok(IntentOutcome::None);
         }
     };
+    let notes = lifted.notes();
     let scope = lifted.scope.unwrap_or_else(|| quick_add.scope.clone());
     match crate::capture::capture_save_configured(
         domain,
         None,
         &snapshot,
         lifted.title,
-        None,
+        notes,
         Some(scope.clone()),
         lifted.thread,
         lifted.assignee,

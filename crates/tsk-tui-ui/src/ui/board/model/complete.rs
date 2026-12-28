@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::capture::QuickAddTokens;
-use crate::domain::{DomainState, EnvId, HumanStatus, TaskScope};
+use crate::domain::{CheckoutMode, DomainState, EnvId, HumanStatus, TaskScope};
 use crate::ui::edit::EditBuffer;
 use crate::ui::{display_width, terminal_text};
 
@@ -31,7 +31,7 @@ pub(in crate::ui::board) enum NameKind {
 
 /// The tokens of the line in the order a lone `!` lists them: what each names, its one-sign form
 /// and what it sets.
-const TOKENS: [(Option<NameKind>, &str, Option<char>, &str); 7] = [
+const TOKENS: [(Option<NameKind>, &str, Option<char>, &str); 9] = [
     (Some(NameKind::Project), "!p", Some('+'), "project"),
     (Some(NameKind::Thread), "!t", Some('#'), "thread"),
     (Some(NameKind::Assignee), "!a", Some('@'), "assignee"),
@@ -40,6 +40,18 @@ const TOKENS: [(Option<NameKind>, &str, Option<char>, &str); 7] = [
     (Some(NameKind::Environment), "!e", None, "machine"),
     // A day is typed, so it has no list.
     (None, "!d", None, "due day, 2026-11-30"),
+    (
+        None,
+        CheckoutMode::Worktree.token(),
+        None,
+        "in a worktree of its own",
+    ),
+    (
+        None,
+        CheckoutMode::Branch.token(),
+        None,
+        "on a branch in the project folder",
+    ),
 ];
 
 impl NameKind {

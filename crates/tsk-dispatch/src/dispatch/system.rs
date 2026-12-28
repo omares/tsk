@@ -2,6 +2,7 @@
 
 pub(super) mod git;
 pub(super) mod herdr;
+pub(super) mod in_place;
 mod jobs;
 pub(super) mod platform;
 mod terminal;
@@ -286,6 +287,29 @@ impl DispatchHost for SystemDispatchHost {
         self.is_git_repo_impl(project)
     }
 
+    fn works_in_place(&self) -> bool {
+        // A runner's launches are approved for a worktree at one commit.
+        !self.serving
+    }
+
+    fn check_out_branch(
+        &mut self,
+        project: &Path,
+        task: Uuid,
+        branch: &str,
+        from: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        self.check_out_branch_impl(project, task, branch, from)
+    }
+
+    fn confirm_branch(&mut self, record: &Dispatch) -> Result<(), String> {
+        in_place::confirm_branch(record)
+    }
+
+    fn leave_branch(&mut self, project: &Path, branch: &str, previous: &str) -> Result<(), String> {
+        in_place::leave_branch(project, branch, previous)
+    }
+
     fn has_remote(&mut self, project: &Path) -> bool {
         self.has_remote_impl(project)
     }
@@ -319,7 +343,15 @@ impl DispatchHost for SystemDispatchHost {
         project: &Path,
         by: WorktreeBy<'_>,
     ) -> Result<Option<ListedWorktree>, String> {
-        git::find_listed_worktree(project, by)
+        let Some(root) = in_place::listed_root(project, by.path) else {
+            return git::find_listed_worktree(project, by);
+        };
+        let listed = WorktreeBy { path: &root, ..by };
+        let found = git::find_listed_worktree(project, listed)?;
+        Ok(found.map(|found| ListedWorktree {
+            path: by.path.to_path_buf(),
+            ..found
+        }))
     }
 
     fn confirm_dispatch(&mut self, project: &Path, record: &Dispatch) -> Result<(), String> {

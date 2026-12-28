@@ -265,6 +265,7 @@ impl DispatchHost for FakeHost {
             return Err("cleanup inspection is not supported".into());
         }
         Ok(crate::dispatch::CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

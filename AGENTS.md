@@ -775,6 +775,15 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   (registered with git, matching the herdr entry's path, never the project root). It runs
   off the event loop after the completion is saved; quit waits for it. A missing worktree
   converges to `cleaned`. CLI `status done` never prompts.
+- A dispatch whose recorded `worktree` is the project's own folder works in place
+  (`system/in_place.rs`). That path is the only sign of it, so no store field says so. Its cleanup
+  returns before any code that removes a checkout or a branch.
+- A launch in place refuses uncommitted work, never stashes, and never replaces an ignored file. It
+  also refuses beside another task in the same checkout (`refuse_held`). The launch notes are read
+  before the board, and each launch has its note before it looks: two at once both see the other.
+- A done task holds the folder until its agent is gone: a done starts the next task at once.
+- `!worktree` and `!branch` are lines of the notes and no field: notes are merged, synced and signed.
+  A runner always makes a worktree, since its approval names one commit.
 - Every `git worktree remove` is marked in `cleanups/`, may take minutes, and outlives tsk, on
   every platform. The mark names git's process id. While that process runs, within the
   removal's deadline, a look keeps the mark. Once it has ended, a look that finds every tracked

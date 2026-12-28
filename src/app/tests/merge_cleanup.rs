@@ -86,6 +86,7 @@ impl DispatchHost for MergeHost {
             return Err("git status failed".into());
         }
         Ok(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: !self.gone.contains(&record.branch),
             dirty: self.dirty.contains(&record.branch),

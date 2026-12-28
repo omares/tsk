@@ -276,6 +276,7 @@ fn cleanup_row(
         dirty: preview.inspection.dirty,
         dirty_files: preview.inspection.dirty_files,
         checked_out_elsewhere: preview.inspection.checked_out_elsewhere,
+        in_place: preview.inspection.in_place,
         branch_merged: preview.inspection.branch_merged,
         base_available: preview.inspection.base_available,
         warning: preview.inspection.warning,

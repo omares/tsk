@@ -8,7 +8,9 @@ use super::args::ArgCursor;
 use super::artifacts::ArtifactsAction;
 use super::checks::ChecksAction;
 use super::steps::{StepPlacement, StepsAction};
-use crate::domain::{normalize_thread, thread_refusal_message, CheckState, Handle, HumanStatus};
+use crate::domain::{
+    normalize_thread, thread_refusal_message, CheckState, CheckoutMode, Handle, HumanStatus,
+};
 
 /// A direct task operand: the internal UUID, its human task number, or the handle of one that
 /// Home has yet to number.
@@ -794,6 +796,13 @@ pub struct FlagEdit {
     pub compact: bool,
 }
 
+fn choose_checkout(chosen: &mut Option<CheckoutMode>, mode: CheckoutMode) -> Result<(), String> {
+    match chosen.replace(mode) {
+        Some(other) if other != mode => Err("--worktree cannot be used with --branch".into()),
+        _ => Ok(()),
+    }
+}
+
 /// Parse one `--assignee` value: a name by the thread rules, with or without a leading `@`.
 /// Whether it is you, an agent profile, or a person is decided against `config.toml` later.
 pub fn parse_assignee(value: &str) -> Result<String, String> {
@@ -820,6 +829,7 @@ pub fn parse_after(value: &str) -> Result<TaskAddress, String> {
 /// Parse `tsk edit <task> [<field flags>]` arguments, including argv0.
 pub fn parse_flag_edit(args: &[String]) -> Result<FlagEdit, String> {
     let mut cursor = ArgCursor::for_verb(args, "edit")?;
+    let mut checkout = None;
 
     let mut parsed = FlagEdit {
         task: None,
@@ -892,6 +902,8 @@ pub fn parse_flag_edit(args: &[String]) -> Result<FlagEdit, String> {
         }
         match flag {
             "--unassign" => parsed.unassign = true,
+            "--worktree" => choose_checkout(&mut checkout, CheckoutMode::Worktree)?,
+            "--branch" => choose_checkout(&mut checkout, CheckoutMode::Branch)?,
             "--clear-thread" => parsed.clear_thread = true,
             "--clear-base" => parsed.clear_base = true,
             "--clear-env" => parsed.clear_env = true,
@@ -930,6 +942,9 @@ pub fn parse_flag_edit(args: &[String]) -> Result<FlagEdit, String> {
     if parsed.clear_after && !parsed.after.is_empty() {
         return Err("--clear-after cannot be used with --after".into());
     }
+    if checkout.is_some() && !parsed.more.is_empty() {
+        return Err("--worktree and --branch take one task".into());
+    }
     if parsed.append_notes.is_some() && parsed.notes.is_some() {
         return Err("--append-notes cannot be used with --notes".into());
     }
@@ -939,6 +954,12 @@ pub fn parse_flag_edit(args: &[String]) -> Result<FlagEdit, String> {
         .is_some_and(|text| text.trim().is_empty())
     {
         return Err("--append-notes needs text".into());
+    }
+    if let Some(checkout) = checkout {
+        match parsed.notes.take() {
+            Some(notes) => parsed.notes = Some(checkout.ask_in(Some(notes))),
+            None => parsed.append_notes = Some(checkout.ask_in(parsed.append_notes.take())),
+        }
     }
     if !parsed.more.is_empty() {
         let single: Vec<&str> = [
@@ -967,12 +988,50 @@ mod tests {
     use super::{
         parse_flag_add, parse_flag_artifacts, parse_flag_checks, parse_flag_dispatch,
         parse_flag_edit, parse_flag_status, parse_flag_steps, parse_flag_trash, parse_task_address,
-        FlagEdit, FlagStatus, TaskAddress, TrashAction,
+        CheckoutMode, FlagEdit, FlagStatus, TaskAddress, TrashAction,
     };
     use crate::cli::artifacts::ArtifactsAction;
     use crate::cli::checks::ChecksAction;
     use crate::cli::steps::{StepPlacement, StepsAction};
     use crate::domain::{CheckState, HumanStatus};
+
+    #[test]
+    fn worktree_and_branch_add_their_line_to_the_notes_of_an_add_and_an_edit() {
+        let add = |rest: &[&str]| {
+            let line = [&["tsk", "add", "-t", "x"], rest].concat();
+            parse_flag_add(&line.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+                .expect("add")
+                .notes
+        };
+        assert_eq!(add(&["--worktree"]).as_deref(), Some("!worktree"));
+        assert_eq!(
+            add(&["-n", "Why", "--worktree"]).as_deref(),
+            Some("Why\n\n!worktree")
+        );
+        assert_eq!(
+            add(&["-n", " !Worktree", "--worktree"]).as_deref(),
+            Some(" !Worktree")
+        );
+        let edit = |rest: &[&str]| {
+            let line = [&["tsk", "edit", "T1"], rest].concat();
+            parse_flag_edit(&line.iter().map(|word| word.to_string()).collect::<Vec<_>>())
+        };
+        let parsed = edit(&["--worktree"]).expect("edit");
+        assert_eq!(parsed.append_notes.as_deref(), Some("!worktree"));
+        let parsed = edit(&["-n", "New", "--worktree"]).expect("edit");
+        assert_eq!(parsed.notes.as_deref(), Some("New\n\n!worktree"));
+        assert_eq!(parsed.append_notes, None);
+        assert!(edit(&["T2", "--worktree"]).is_err());
+        // The last line decides, so an appended one changes a task's mind.
+        let parsed = edit(&["--branch"]).expect("edit");
+        let appended = parsed.append_notes.expect("line");
+        let notes = format!("!worktree\n\n{appended}");
+        assert_eq!(CheckoutMode::of_notes(&notes), Some(CheckoutMode::Branch));
+        assert_eq!(
+            edit(&["--branch", "--worktree"]).unwrap_err(),
+            "--worktree cannot be used with --branch"
+        );
+    }
 
     #[test]
     fn task_addresses_accept_the_displayed_identifier_case_insensitively() {
@@ -1798,6 +1857,7 @@ pub fn parse_add_status(value: &str) -> Result<HumanStatus, String> {
 /// Parse `tsk add` arguments, including argv0 and the `add` subcommand.
 pub fn parse_flag_add(args: &[String]) -> Result<FlagAdd, String> {
     let mut cursor = ArgCursor::for_verb(args, "add")?;
+    let mut checkout = None;
 
     let mut parsed = FlagAdd {
         title: None,
@@ -1895,6 +1955,11 @@ pub fn parse_flag_add(args: &[String]) -> Result<FlagAdd, String> {
                 parsed.clear_env = true;
                 parsed.has_item_flags = true;
             }
+            "--worktree" | "--branch" => {
+                let mode = CheckoutMode::parse(&flag[2..]).expect("the flag's own name");
+                choose_checkout(&mut checkout, mode)?;
+                parsed.has_item_flags = true;
+            }
             "--desk" => {
                 parsed.global = true;
                 parsed.has_item_flags = true;
@@ -1928,6 +1993,9 @@ pub fn parse_flag_add(args: &[String]) -> Result<FlagAdd, String> {
     }
     if parsed.has_item_flags && parsed.file.is_some() {
         return Err("item flags cannot be used with --file".into());
+    }
+    if let Some(checkout) = checkout {
+        parsed.notes = Some(checkout.ask_in(parsed.notes.take()));
     }
     Ok(parsed)
 }
