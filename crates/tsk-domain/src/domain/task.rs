@@ -176,6 +176,56 @@ pub struct Dispatch {
     pub operation_id: Option<Uuid>,
 }
 
+/// Where the agent of a task works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CheckoutMode {
+    /// In a worktree of its own.
+    #[default]
+    Worktree,
+    /// On a branch in the project's own folder.
+    Branch,
+}
+
+impl CheckoutMode {
+    /// As `config.toml` names it.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "worktree" => Some(Self::Worktree),
+            "branch" => Some(Self::Branch),
+            _ => None,
+        }
+    }
+
+    /// The word that asks for it on the quick-add line, and on a line of its own in the notes.
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::Worktree => "!worktree",
+            Self::Branch => "!branch",
+        }
+    }
+
+    pub fn of_token(word: &str) -> Option<Self> {
+        [Self::Worktree, Self::Branch]
+            .into_iter()
+            .find(|mode| word.eq_ignore_ascii_case(mode.token()))
+    }
+
+    /// What `notes` ask for: the last line that is such a word and nothing else.
+    pub fn of_notes(notes: &str) -> Option<Self> {
+        let mut lines = notes.lines().rev();
+        lines.find_map(|line| Self::of_token(line.trim()))
+    }
+
+    /// `notes` that ask for this, below what they say already.
+    pub fn ask_in(self, notes: Option<String>) -> String {
+        match notes.filter(|notes| !notes.trim().is_empty()) {
+            Some(notes) if Self::of_notes(&notes) == Some(self) => notes,
+            Some(notes) => format!("{}\n\n{}", notes.trim_end(), self.token()),
+            None => self.token().into(),
+        }
+    }
+}
+
 /// What a [`Dispatch`] reads from. A record from before the host field (store v6, and the
 /// dev formats v7..=v15) has no `host` and keeps its `session` under `herdr_workspace_id`.
 /// Trash lines from then never pass through the store migration, and a dispatch dev v7
@@ -3677,7 +3727,7 @@ impl DomainState {
     pub fn record_dispatch_cleaned(
         &mut self,
         id: Uuid,
-        outcome: CleanupOutcome,
+        outcome: impl Into<Option<CleanupOutcome>>,
     ) -> Result<(), DomainError> {
         let task = self.task_mut(id)?;
         let dispatch = task.dispatch.as_mut().ok_or(DomainError::UnknownId(id))?;
@@ -3689,7 +3739,7 @@ impl DomainState {
             SystemTime::now(),
             None,
             Some(EventDetail {
-                outcome: Some(outcome),
+                outcome: outcome.into(),
                 ..EventDetail::default()
             }),
         );
@@ -3703,7 +3753,7 @@ impl DomainState {
     pub fn record_dispatch_cleaned_keeping_undo(
         &mut self,
         id: Uuid,
-        outcome: CleanupOutcome,
+        outcome: impl Into<Option<CleanupOutcome>>,
     ) -> Result<(), DomainError> {
         let before = self.task_mut(id)?.revision;
         self.record_dispatch_cleaned(id, outcome)?;

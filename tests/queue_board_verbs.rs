@@ -268,6 +268,7 @@ fn ctrl_g_is_retired_and_the_palette_lists_no_dispatch_before_a_launch() {
 fn cleanup_popup_maps_explicit_choices_and_paints_the_guardrail_state() {
     let (_, mut model, id) = board_with_task("clean me", HumanStatus::Started);
     model.begin_cleanup_prompt(CleanupPrompt::single(CleanupRow {
+        in_place: false,
         merge_check: None,
         check_failed: false,
         pr: Default::default(),
@@ -384,6 +385,7 @@ fn cleanup_prompt_is_cursor_only_and_dirty_confirmation_still_completes() {
     mark_tasks(&mut domain, &mut model, &[first, second]);
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: true,
@@ -581,6 +583,7 @@ fn dispatched_board_for_merge_check(label: &str) -> (DomainState, BoardModel, uu
 
 fn merge_check_host(cached_merged: bool, fetched_merged: bool) -> MergeCheckHost {
     let inspection = |branch_merged| CleanupInspection {
+        in_place: false,
         unreachable_remote: None,
         worktree_exists: true,
         dirty: false,
@@ -799,6 +802,7 @@ fn missing_worktree_converges_cleaned_and_done_in_one_board_save_without_a_popup
     model.sync_from_domain(&domain);
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: false,
             dirty: false,
@@ -881,6 +885,7 @@ fn cleanup_offer_skips_done_and_archived_tasks_without_inspection_or_mutation() 
         let before = serde_json::to_value(&domain).unwrap();
         let mut host = CleanupHost {
             inspection: Some(CleanupInspection {
+                in_place: false,
                 unreachable_remote: None,
                 worktree_exists: true,
                 dirty: false,
@@ -946,6 +951,7 @@ fn cleanup_offer_defers_to_the_archived_project_read_only_refusal() {
     let before = serde_json::to_value(&domain).unwrap();
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,
@@ -1017,6 +1023,7 @@ fn successful_popup_cleanup_saves_completion_first_and_undo_reverses_only_status
     let mut model = BoardModel::from_domain(&domain, Some(PathBuf::from(THIS_REPO)));
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

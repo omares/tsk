@@ -10,7 +10,7 @@ head:
       content: "tsk dispatch: hand a task to an agent in its own worktree"
 ---
 
-Dispatch hands a task to a coding agent. The agent gets its own Git branch, worktree, and a Herdr workspace or Rex tab. When you complete the task, tsk tidies them up.
+Dispatch hands a task to a coding agent. The agent gets its own Git branch, [worktree](#worktree-or-branch), and a Herdr workspace or Rex tab. When you complete the task, tsk tidies them up.
 
 Dispatch needs [Herdr](/docs/install/#add-to-herdr) or [Rex](/docs/install/#add-to-rex), a task in a project that is a Git repository, and an agent assignee. The agent can also run [on another machine](#on-another-machine). Assigning works everywhere. On Windows, dispatch is a [preview](#windows-preview).
 
@@ -57,14 +57,14 @@ The picker lists every person ever assigned, so a typo stays. In the picker, sel
 
 Start an assigned task to dispatch it: `ctrl+s`, palette **set status: started**, or [`tsk status T12 started`](/docs/cli/#status). A dispatch:
 
-1. creates a branch and worktree from the task's [base branch](#base-branch),
-2. opens a Herdr workspace in the worktree, or in Rex a tab there, in the session you dispatch from,
+1. creates a branch from the task's [base branch](#base-branch), in a worktree or in the [project folder](#worktree-or-branch),
+2. opens a Herdr workspace there, or in Rex a tab, in the session you dispatch from,
 3. runs the assignee's profile command there,
 4. records the dispatch on the task and sets it to started, in one save.
 
 On the board, the launch runs in the background and the status row reads `dispatching T12 to @claude…`. The board stays usable meanwhile. Quitting and other dispatches wait until the launch lands. A status you change meanwhile is kept.
 
-If the launch fails, the task stays unstarted with no dispatch, and the status row says why. tsk removes the worktree, workspace, and new branch that launch created. A worktree with changes stays, but its workspace or tab still closes. The message names anything left. A started task with a live dispatch shows `◉` instead of `●`.
+If the launch fails, the task stays unstarted with no dispatch, and the status row says why. tsk removes the worktree, workspace, and new branch that launch created, and switches the project folder back. A worktree with changes stays, but its workspace or tab still closes. The message names anything left. A started task with a live dispatch shows `◉` instead of `●`.
 
 If Rex answers without naming the tab it opened, the worktree and branch stay, since the agent may run there. The next dispatch looks for that tab first.
 
@@ -109,6 +109,31 @@ When tsk stops in the middle of a launch, such as when its terminal closes, the 
 | Done or archived | Sets started; never launches |
 
 When the host cannot say whether the agent still runs, the start is plain and launches nothing. Outside Herdr or Rex the status row reads `started · no launch: outside Herdr or Rex`. Other refusals leave the task unstarted: an unknown agent, a base that cannot be resolved, or a Git, Herdr, or Rex failure.
+
+### Worktree or branch
+
+An agent works in a worktree of its own, so several can work in one project at once. It can also work on a new branch in the project folder instead.
+
+A task decides for itself with a line `!worktree` or `!branch` in its notes. The last such line counts. Each of these writes it for you:
+
+| Where | What |
+| --- | --- |
+| [Quick-add](/docs/capture/) | `!worktree` or `!branch` in the title |
+| `tsk add`, `tsk edit` | `--worktree` or `--branch` |
+| Task page | Type the line in the notes. Delete it to go back to the default |
+
+Without that line the [`checkout`](/docs/storage/#checkout) setting of the project decides, then the one for all projects. The default is a worktree.
+
+On a branch in the project folder:
+
+- One task works at a time in a repository. Another launch refuses and names the task, until that one is done and its agent has ended, or it is cleaned up.
+- A launch refuses while the folder has uncommitted or untracked files, or commits that are on no branch. Nothing is stashed.
+- `tsk diff` and a reviewer need the task's branch to be checked out.
+- Cleanup closes the agent's workspace or tab. The folder, its files, and every branch stay as they are, and the task's branch stays checked out.
+- `m` on the cleanup card still merges the task's pull request, once its work is committed.
+- A relaunch switches the folder back to the task's branch.
+
+A task on [another machine](#on-another-machine) always gets a worktree.
 
 ### Names
 

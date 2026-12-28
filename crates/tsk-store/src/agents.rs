@@ -14,7 +14,7 @@ use toml_edit::TableLike;
 
 use crate::domain::{
     normalize_thread, resolve_assignee, resolve_on, thread_refusal_message, Assignee, BlockKind,
-    BlockOn,
+    BlockOn, CheckoutMode,
 };
 use crate::queue::{GroupBy, SortBy};
 
@@ -41,8 +41,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 
 # Agent profiles let you assign a task to an agent (`@` or `!a name`).
 # In Herdr or Rex, starting an assigned project task (ctrl+s) dispatches it:
-# tsk creates a git worktree for the task, opens a Herdr workspace or Rex
-# session there, and runs the profile's command. Outside Herdr and Rex, or on
+# tsk creates a git worktree for the task, or a branch in the project's folder
+# if you chose that, opens a Herdr workspace or Rex tab there, and runs the
+# profile's command. Outside Herdr and Rex, or on
 # a desk task, a start only sets the status.
 #
 # Any agent that runs in a terminal works, including ones not listed here.
@@ -191,6 +192,7 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   prompt_append  added after the prompt, after `[dispatch] prompt_append`
 #                  and before the profile's own `prompt_append`
 #   pull_request   "auto" or "off", overriding `[dispatch]` `pull_request`
+#   checkout       "worktree" or "branch", overriding `[dispatch]` `checkout`
 #   worktrees      worktree root for this project, overriding `[dispatch]`
 #                  `worktrees`; absolute or starting with `~`
 # [project."~/code/my-app"]
@@ -223,6 +225,10 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   worktrees      an absolute path or one starting with `~`, outside every
 #                  project; the default is the `worktrees` folder beside this
 #                  file. `[project."<path>"]` `worktrees` overrides it
+#   checkout       "worktree" (the default): give each task a worktree;
+#                  "branch": work on a new branch in the project's own folder,
+#                  one agent at a time. A line `!worktree` or `!branch` in a
+#                  task's notes decides for that task
 #   prompt         replaces the default prompt for every dispatch; setting
 #                  it with `prompt_append` is an error
 #   prompt_append  added after the prompt for every dispatch, before project
@@ -443,6 +449,12 @@ impl PullRequestMode {
             other => Err(format!("pull_request {other:?} is not auto or off")),
         }
     }
+}
+
+/// The `checkout` of `[dispatch]` or `[project."<path>"]`.
+fn parse_checkout(value: &str) -> Result<CheckoutMode, String> {
+    CheckoutMode::parse(value)
+        .ok_or_else(|| format!("checkout {value:?} is not worktree or branch"))
 }
 
 /// `config.toml`, read and parsed once for every setting taken from it.
@@ -834,6 +846,8 @@ pub struct ProjectSettings {
     pub prompt_append: Option<String>,
     /// Overrides `[dispatch] pull_request`.
     pub pull_request: Option<PullRequestMode>,
+    /// Overrides `[dispatch] checkout`.
+    pub checkout: Option<CheckoutMode>,
 }
 
 impl ProjectSettings {
@@ -1496,6 +1510,8 @@ pub struct DispatchSettings {
     pub prompt_append: Option<String>,
     /// Whether the default prompt asks for a pull request, unless the project says otherwise.
     pub pull_request: Option<PullRequestMode>,
+    /// Where dispatches work, unless the project says otherwise.
+    pub checkout: Option<CheckoutMode>,
     /// Every `[project."<path>"]` entry in file order, keeping `None` when it omits
     /// `worktrees`, so the first matching table wins without falling through to a shadowed one.
     project_worktrees: Vec<(String, Option<PathBuf>)>,
@@ -1511,6 +1527,13 @@ impl DispatchSettings {
     #[cfg(test)]
     fn parse(content: &str) -> Result<Self, AgentLoadError> {
         ConfigDocument::parse(content).dispatch_settings()
+    }
+
+    /// Where an agent works in a project with these settings: the project's own `checkout`, then
+    /// this one, then a worktree.
+    pub fn checkout_in(&self, project: Option<&ProjectSettings>) -> CheckoutMode {
+        let own = project.and_then(|project| project.checkout);
+        own.or(self.checkout).unwrap_or_default()
     }
 
     /// The configured worktree root for `project` and which table supplied it.
@@ -1535,45 +1558,49 @@ impl DispatchSettings {
         let invalid = |message: String| AgentLoadError::InvalidDocument {
             message: format!("[dispatch] {message}"),
         };
-        let (worktrees, prompt, prompt_append, pull_request) = match document.get("dispatch") {
-            None => (None, None, None, None),
-            Some(dispatch) => {
-                let table = dispatch
-                    .as_table_like()
-                    .ok_or_else(|| invalid("must be a table".into()))?;
-                if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
-                    !matches!(
-                        *key,
-                        "worktrees" | "prompt" | "prompt_append" | "pull_request"
-                    )
-                }) {
-                    return Err(invalid(format!("unknown key {key:?}")));
+        let (worktrees, prompt, prompt_append, pull_request, checkout) =
+            match document.get("dispatch") {
+                None => (None, None, None, None, None),
+                Some(dispatch) => {
+                    let table = dispatch
+                        .as_table_like()
+                        .ok_or_else(|| invalid("must be a table".into()))?;
+                    if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
+                        !matches!(
+                            *key,
+                            "worktrees" | "prompt" | "prompt_append" | "pull_request" | "checkout"
+                        )
+                    }) {
+                        return Err(invalid(format!("unknown key {key:?}")));
+                    }
+                    let worktrees = table
+                        .get("worktrees")
+                        .map(|item| parse_worktrees(item, |message| invalid(message.to_string())))
+                        .transpose()?;
+                    let string = |key: &str| {
+                        table
+                            .get(key)
+                            .map(|item| {
+                                item.as_str()
+                                    .map(str::to_string)
+                                    .ok_or_else(|| invalid(format!("{key} must be a string")))
+                            })
+                            .transpose()
+                    };
+                    let prompt = string("prompt")?;
+                    let prompt_append = string("prompt_append")?;
+                    if prompt.is_some() && prompt_append.is_some() {
+                        return Err(invalid(PROMPT_AND_APPEND_CONFLICT.into()));
+                    }
+                    let pull_request = string("pull_request")?
+                        .map(|value| PullRequestMode::parse(&value).map_err(invalid))
+                        .transpose()?;
+                    let checkout = string("checkout")?
+                        .map(|value| parse_checkout(&value).map_err(invalid))
+                        .transpose()?;
+                    (worktrees, prompt, prompt_append, pull_request, checkout)
                 }
-                let worktrees = table
-                    .get("worktrees")
-                    .map(|item| parse_worktrees(item, |message| invalid(message.to_string())))
-                    .transpose()?;
-                let string = |key: &str| {
-                    table
-                        .get(key)
-                        .map(|item| {
-                            item.as_str()
-                                .map(str::to_string)
-                                .ok_or_else(|| invalid(format!("{key} must be a string")))
-                        })
-                        .transpose()
-                };
-                let prompt = string("prompt")?;
-                let prompt_append = string("prompt_append")?;
-                if prompt.is_some() && prompt_append.is_some() {
-                    return Err(invalid(PROMPT_AND_APPEND_CONFLICT.into()));
-                }
-                let pull_request = string("pull_request")?
-                    .map(|value| PullRequestMode::parse(&value).map_err(invalid))
-                    .transpose()?;
-                (worktrees, prompt, prompt_append, pull_request)
-            }
-        };
+            };
         let mut project_worktrees = Vec::new();
         // If `[project]` or an entry is not a table, let `AgentProfiles` report that error.
         if let Some(projects) = document
@@ -1600,6 +1627,7 @@ impl DispatchSettings {
             prompt,
             prompt_append,
             pull_request,
+            checkout,
             project_worktrees,
         })
     }
@@ -1876,7 +1904,12 @@ fn parse_projects(
             if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
                 !matches!(
                     *key,
-                    "review_on" | "prompt" | "prompt_append" | "pull_request" | "worktrees"
+                    "review_on"
+                        | "prompt"
+                        | "prompt_append"
+                        | "pull_request"
+                        | "checkout"
+                        | "worktrees"
                 )
             }) {
                 return Err(refuse(&format!("unknown key {key:?}")));
@@ -1903,9 +1936,13 @@ fn parse_projects(
             let pull_request = string("pull_request")?
                 .map(|value| PullRequestMode::parse(&value).map_err(|message| refuse(&message)))
                 .transpose()?;
+            let checkout = string("checkout")?
+                .map(|value| parse_checkout(&value).map_err(|message| refuse(&message)))
+                .transpose()?;
             Ok((
                 path.to_string(),
                 ProjectSettings {
+                    checkout,
                     review_on,
                     prompt,
                     prompt_append,
@@ -2855,6 +2892,37 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
     }
 
     #[test]
+    fn a_checkout_is_a_worktree_unless_the_project_or_dispatch_says_branch() {
+        let checkout = |config: &str| {
+            let document = ConfigDocument::parse(config);
+            let profiles = document.agent_profiles().expect("profiles");
+            let dispatch = document.dispatch_settings().expect("dispatch");
+            dispatch.checkout_in(profiles.project(Path::new("/repos/app")))
+        };
+        let project = "[project.\"/repos/app\"]\ncheckout =";
+        assert_eq!(checkout(""), CheckoutMode::Worktree);
+        assert_eq!(
+            checkout("[dispatch]\ncheckout = \"branch\"\n"),
+            CheckoutMode::Branch
+        );
+        assert_eq!(
+            checkout(&format!("{project} \"branch\"\n")),
+            CheckoutMode::Branch
+        );
+        assert_eq!(
+            checkout(&format!(
+                "[dispatch]\ncheckout = \"branch\"\n{project} \"worktree\"\n"
+            )),
+            CheckoutMode::Worktree
+        );
+        let error = DispatchSettings::parse("[dispatch]\ncheckout = \"copy\"\n").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "config.toml: [dispatch] checkout \"copy\" is not worktree or branch"
+        );
+    }
+
+    #[test]
     fn a_bad_pull_request_value_is_an_error_of_its_table() {
         for (value, says) in [
             ("\"never\"", "pull_request \"never\" is not auto or off"),
@@ -3623,6 +3691,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             "prompt ",
             "prompt_append ",
             "pull_request ",
+            "checkout ",
             "worktrees ",
         ] {
             assert!(
@@ -3635,7 +3704,13 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             .nth(1)
             .and_then(|rest| rest.split("\n\n").next())
             .expect("[dispatch] section");
-        for key in ["worktrees ", "prompt ", "prompt_append ", "pull_request "] {
+        for key in [
+            "worktrees ",
+            "prompt ",
+            "prompt_append ",
+            "pull_request ",
+            "checkout ",
+        ] {
             assert!(
                 dispatch_section.contains(&format!("#   {key}")),
                 "[dispatch] documents {key:?}"

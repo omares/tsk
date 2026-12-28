@@ -106,6 +106,7 @@ impl DispatchHost for BulkHost {
         _: HostKind,
     ) -> Result<CleanupInspection, String> {
         Ok(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: !self.missing.contains(&record.worktree),
             dirty: self.dirty.contains(&record.worktree),

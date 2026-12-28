@@ -64,6 +64,7 @@ Buy coffee !p !a
 | `!e devbox` | That [other machine](/docs/environments/), by name or id |
 | `!b branch` | The dispatch base: an existing local or remote branch in the task's repository |
 | `!d 2026-11-30` | The due day, written `YYYY-MM-DD`, or `2026-8-8` with a one-digit month or day |
+| `!worktree`, `!branch` | The agent works in a [worktree, or on a branch in the project folder](/docs/dispatch/#worktree-or-branch). Adds that line to the notes |
 | `!w T202` | Run after T202 ("wait for"). Repeat for several. `!w 202` works too |
 
 Five tokens also have a one-sign form:

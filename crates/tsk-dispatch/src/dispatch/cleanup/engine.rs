@@ -168,6 +168,9 @@ pub(in crate::dispatch) fn clean_here(
 ) -> Result<CleanupResult, CleanupError> {
     let refs = plan.refs;
     let preview = inspect_here(plan, host_kind, host)?;
+    if preview.inspection.in_place {
+        return clean_in_place(preview, host_kind, host);
+    }
     if preview.inspection.dirty {
         return Err(CleanupError::DirtyWorktree);
     }
@@ -267,6 +270,39 @@ pub(in crate::dispatch) fn clean_here(
         workspace_id: preview.record.session,
         worktree,
         branch,
+        workspace,
+    })
+}
+
+/// Clean a dispatch that worked in the project's own folder: close its workspace, and touch
+/// neither the folder nor any branch.
+fn clean_in_place(
+    preview: CleanupPreview,
+    host_kind: HostKind,
+    host: &mut impl DispatchHost,
+) -> Result<CleanupResult, CleanupError> {
+    let session = &preview.record.session;
+    let workspace = if host_kind.is_hosted() && preview.inspection.workspace_exists {
+        host.close_task_workspace(session, preview.number)
+            .map_err(CleanupError::Host)?;
+        WorkspaceCleanup::Removed
+    } else {
+        untouched_workspace(host_kind, &preview.inspection)
+    };
+    host.remove_launcher(session);
+    Ok(CleanupResult {
+        warning: None,
+        workspace_warning: None,
+        branch_reason: Some(BranchRetentionReason::InPlace),
+        remote: None,
+        number: preview.number,
+        title: preview.title,
+        worktree_path: preview.record.worktree,
+        branch_name: preview.record.branch,
+        base: preview.record.base,
+        workspace_id: preview.record.session,
+        worktree: WorktreeCleanup::InPlace,
+        branch: BranchCleanup::Kept,
         workspace,
     })
 }

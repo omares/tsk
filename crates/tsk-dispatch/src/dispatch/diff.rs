@@ -189,6 +189,7 @@ pub fn prepare_diff(
     if !worktree.is_dir() {
         return Err(DiffError::WorktreeMissing(record.worktree.clone()));
     }
+    host.confirm_branch(record).map_err(DiffError::Host)?;
     let program = &request.settings.command[0];
     let program = match host.platform() {
         HostPlatform::Unix => {

@@ -2,6 +2,8 @@
 
 Only when asked. `tsk dispatch T12 --json` launches the assignee's agent in a worktree.
 
+- With `checkout = "branch"`, or a line `!branch` in the notes, it works in the project folder,
+  one task at a time. To run tasks side by side there: `tsk edit T12 --worktree` first.
 - `already-dispatched`: an agent has the task, or its launch is still under way. No `dispatch` in
   `tsk list T12 --json` yet means a launch: wait, then read it again. `--again` launches a second
   agent, so only if asked.

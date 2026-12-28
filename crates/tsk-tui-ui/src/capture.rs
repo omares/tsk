@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::context::InvocationSnapshot;
 use crate::domain::{
-    normalize_thread, resolve_assignee, thread_refusal_message, Assignee, DomainError, DomainState,
-    EnvId, EnvironmentWordError, Handle, TaskScope,
+    normalize_thread, resolve_assignee, thread_refusal_message, Assignee, CheckoutMode,
+    DomainError, DomainState, EnvId, EnvironmentWordError, Handle, TaskScope,
 };
 use crate::linked_branches::LinkedBranches;
 use crate::store::{StoreError, TaskStore};
@@ -151,6 +151,15 @@ pub struct QuickAddTokens {
     pub after: Vec<u64>,
     /// `!w L-a3f2`: those of them that Home has not numbered yet.
     pub after_ids: Vec<Uuid>,
+    /// `!worktree` or `!branch`: where the task's agent works. It goes into the notes.
+    pub checkout: Option<CheckoutMode>,
+}
+
+impl QuickAddTokens {
+    /// The notes a task starts with.
+    pub fn notes(&self) -> Option<String> {
+        self.checkout.map(|checkout| checkout.ask_in(None))
+    }
 }
 
 /// Lift and validate whitespace-delimited `!p`, `!t`, `!a`, `!e`, `!b`, `!d`, and `!w`
@@ -176,6 +185,7 @@ pub fn lift_quick_add_tokens(
     let mut due = None;
     let mut after = Vec::new();
     let mut after_ids = Vec::new();
+    let mut checkout = None;
     let mut index = 0;
 
     while let Some(word) = words.get(index) {
@@ -282,6 +292,10 @@ pub fn lift_quick_add_tokens(
                 }
                 index += 2;
             }
+            word if CheckoutMode::of_token(word).is_some() => {
+                checkout = CheckoutMode::of_token(word);
+                index += 1;
+            }
             _ => {
                 title.push(*word);
                 index += 1;
@@ -304,6 +318,7 @@ pub fn lift_quick_add_tokens(
         due,
         after,
         after_ids,
+        checkout,
     })
 }
 
@@ -322,7 +337,9 @@ pub const QUICK_ADD_DUE_NEEDS_DAY: &str = "!d needs a day like 2026-11-30";
 
 fn quick_add_token_argument<'a>(words: &'a [&str], index: usize) -> Option<&'a str> {
     words.get(index + 1).copied().filter(|word| {
-        !matches!(*word, "!p" | "!t" | "!a" | "!e" | "!b" | "!d" | "!w") && !word.starts_with('#')
+        !matches!(*word, "!p" | "!t" | "!a" | "!e" | "!b" | "!d" | "!w")
+            && CheckoutMode::of_token(word).is_none()
+            && !word.starts_with('#')
     })
 }
 
@@ -424,6 +441,31 @@ mod tests {
             lift("Waits !w T3").map(|_| ()),
             Err("T3 is already done".to_string())
         );
+    }
+
+    #[test]
+    fn a_worktree_token_goes_into_the_notes_and_never_names_something() {
+        let domain = DomainState::new();
+        let lift = |line: &str| {
+            lift_quick_add_tokens(
+                line,
+                &domain,
+                None,
+                &TaskScope::Global,
+                &[],
+                &LinkedBranches::default(),
+            )
+            .expect("lift")
+        };
+        let lifted = lift("Fix login !t !worktree soon");
+        assert_eq!(lifted.title, "Fix login soon");
+        assert_eq!(lifted.thread, None);
+        assert_eq!(lifted.notes().as_deref(), Some("!worktree"));
+        assert_eq!(
+            lift("Fix login !branch").notes().as_deref(),
+            Some("!branch")
+        );
+        assert_eq!(lift("Fix the !worktrees page").notes(), None);
     }
 
     /// `!d`: a real `YYYY-MM-DD` day is lifted out of the title; a day that does not exist, a

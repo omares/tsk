@@ -73,6 +73,7 @@ impl DispatchHost for CheckHost {
             self.fresh.set(true);
         }
         Ok(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,
@@ -1190,6 +1191,7 @@ impl DispatchHost for OffThreadHost {
             .recv_timeout(std::time::Duration::from_secs(10));
         assert!(released.is_ok(), "the test releases every inspection");
         Ok(CleanupInspection {
+            in_place: false,
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

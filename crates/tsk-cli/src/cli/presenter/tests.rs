@@ -134,6 +134,7 @@ fn prompt_preview_prints_worktree_line_and_source_note() {
     use crate::dispatch::WorktreeSource;
     let preview = |worktree: Option<&str>, worktree_source, predicted, cleaned, desk| {
         prompt_preview(crate::dispatch::PromptPreview {
+            in_place: false,
             number: 12,
             assignee: "claude".into(),
             argv: vec!["claude".into(), "prompt text".into()],

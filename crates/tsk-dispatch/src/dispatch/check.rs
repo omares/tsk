@@ -14,8 +14,10 @@ use crate::domain::{
 use super::{
     exec::AskedLaunch,
     host::worktree_path,
+    launch::works_in_place,
     naming::{free_branch, rendered_artifacts, rendered_steps, DispatchNames},
     route::owned_elsewhere,
+    system::in_place::is_project_folder,
     DispatchError, DispatchHost, HostKind,
 };
 
@@ -372,6 +374,8 @@ pub struct PromptPreview {
     /// The task's previous dispatch was cleaned: branch and base come from its record, while
     /// the worktree path is predicted from the current root.
     pub cleaned: bool,
+    /// The task works on a branch in the project's own folder, which `worktree` then names.
+    pub in_place: bool,
     /// A desk task: nothing dispatches it, and its worktree, branch, and base stay unfilled.
     pub desk: bool,
 }
@@ -424,6 +428,20 @@ pub fn preview_prompt(
         .and_then(|project| profiles.project(project));
     let mut worktree_source = WorktreeSource::Default;
     let mut cleaned = false;
+    let live = task.dispatch.as_ref().filter(|record| !record.cleaned);
+    let in_place = match (&project, live) {
+        (Some(project), Some(record)) => is_project_folder(project, Path::new(&record.worktree)),
+        (Some(_), None) => works_in_place(host, task, settings, &dispatch_settings),
+        (None, _) => false,
+    };
+    // Where a launch would work, `None` when no root is known.
+    let place = |root: Option<PathBuf>, project: &Path, branch: &str| {
+        let path = match in_place {
+            true => Some(project.to_path_buf()),
+            false => root.and_then(|root| worktree_path(&root, project, branch)),
+        };
+        path.map(|path| path.to_string_lossy().into_owned())
+    };
     let (worktree, preview_worktree, branch, base, predicted) = match (&task.dispatch, &project) {
         (Some(record), Some(project)) if record.cleaned => {
             // Matches `launch_with_host`: a cleaned record keeps its branch and base, while
@@ -434,9 +452,7 @@ pub fn preview_prompt(
             worktree_source = root
                 .as_ref()
                 .map_or(WorktreeSource::Default, |(_, source)| *source);
-            let computed = root
-                .and_then(|(root, _)| worktree_path(&root, project, &record.branch))
-                .map(|path| path.to_string_lossy().into_owned());
+            let computed = place(root.map(|(root, _)| root), project, &record.branch);
             let worktree = computed.clone().unwrap_or_else(|| "{worktree}".into());
             let base = record
                 .base
@@ -493,9 +509,7 @@ pub fn preview_prompt(
                 .map_or(WorktreeSource::Default, |(_, source)| *source);
             let names = DispatchNames::new(number, &task.title);
             let branch = free_branch(host, project, &names, number)?;
-            let computed = root
-                .and_then(|(root, _)| worktree_path(&root, project, &branch))
-                .map(|path| path.to_string_lossy().into_owned());
+            let computed = place(root.map(|(root, _)| root), project, &branch);
             let worktree = computed.clone().unwrap_or_else(|| "{worktree}".into());
             (worktree, computed, branch, base, true)
         }
@@ -539,6 +553,7 @@ pub fn preview_prompt(
         worktree_source,
         predicted,
         cleaned,
+        in_place,
         desk: project.is_none(),
     })
 }

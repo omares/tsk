@@ -32,9 +32,9 @@ tsk list
 | [`tsk checks`](#checks) | Mark a review check open, passed, or failed |
 | [`tsk artifacts`](#artifacts) | List, attach, or remove a task's URLs and file paths |
 | [`tsk reply`](#reply) | Answer a block, or give feedback on a review |
-| [`tsk dispatch`](#dispatch) | Launch a task's assigned agent in its own worktree |
+| [`tsk dispatch`](#dispatch) | Launch a task's assigned agent in its own worktree or on a branch |
 | [`tsk approve`](#approve) | Sign what an agent on another machine may do |
-| [`tsk clean`](#clean) | Remove a dispatched task's worktree and merged branch |
+| [`tsk clean`](#clean) | Close a dispatched task's tab, and remove its worktree and merged branch |
 | [`tsk diff`](#diff) | Open a dispatched task's worktree in your diff tool |
 | [`tsk archive`](#archive) / [`unarchive`](#unarchive) | Hide a task, or put it back |
 | [`tsk project`](#project) | Archive, unarchive, or title a project, or say which directory is one |
@@ -101,7 +101,7 @@ Rows the board paints as `N1`, `N2`… are notices: starter tasks and release no
 Creates one task from flags, or every task in a JSON plan.
 
 ```text
-tsk add -t <title> [-n <notes>] [-p <project> | --desk] [--thread <name>] [--assignee <name> | --unassign] [--base <branch> | --clear-base] [--env <name> | --clear-env] [--due <date>] [--step <text>]... [--after <task>]... [--status open|ready] [--json] [--compact] [--state-dir <dir>]
+tsk add -t <title> [-n <notes>] [-p <project> | --desk] [--thread <name>] [--assignee <name> | --unassign] [--base <branch> | --clear-base] [--worktree | --branch] [--env <name> | --clear-env] [--due <date>] [--step <text>]... [--after <task>]... [--status open|ready] [--json] [--compact] [--state-dir <dir>]
 tsk add [--file <path|->] [--state-dir <dir>]
 ```
 
@@ -115,6 +115,7 @@ tsk add [--file <path|->] [--state-dir <dir>]
 | `--unassign` | No assignee |
 | `--base <branch>` | Dispatch from this existing branch of the project ([base branch](/docs/dispatch/#base-branch)) |
 | `--clear-base` | Dispatch from the project's default branch |
+| `--worktree`, `--branch` | Work in a [worktree, or on a branch in the project folder](/docs/dispatch/#worktree-or-branch): adds a line `!worktree` or `!branch` to the notes |
 | `--env <name>` | Run on this [other machine](/docs/environments/#choose-where-a-task-runs), by its name on the board |
 | `--clear-env` | Run where the project does |
 | `--due <date>` | The day it is due, as `YYYY-MM-DD`. No time of day (`invalid-due`) |
@@ -607,7 +608,7 @@ tsk status T12 review --done "Opened PR #42" --check "tests pass" --artifact htt
 Changes a task's title, notes, assignee, thread, dispatch base, environment, due date, or the tasks it runs after. It also changes who an open block or review waits on. Scope stays as it is: to move a task, add it again in the right scope and archive the old one.
 
 ```text
-tsk edit <task>... [--title <title>] [--notes <notes> | --append-notes <text>] [--assignee <name> | --unassign] [--thread <name> | --clear-thread] [--base <branch> | --clear-base] [--env <name> | --clear-env] [--due <date> | --clear-due] [--after <task>]... [--clear-after] [--on <who>] [--json] [--compact] [--state-dir <dir>]
+tsk edit <task>... [--title <title>] [--notes <notes> | --append-notes <text>] [--assignee <name> | --unassign] [--thread <name> | --clear-thread] [--base <branch> | --clear-base] [--worktree | --branch] [--env <name> | --clear-env] [--due <date> | --clear-due] [--after <task>]... [--clear-after] [--on <who>] [--json] [--compact] [--state-dir <dir>]
 ```
 
 | Flag | Meaning |
@@ -621,6 +622,7 @@ tsk edit <task>... [--title <title>] [--notes <notes> | --append-notes <text>] [
 | `--clear-thread` | Take the task off its thread |
 | `--base <branch>` | Dispatch from this existing branch, not a tag or commit (`unknown-base`) |
 | `--clear-base` | Dispatch from the project's default branch |
+| `--worktree`, `--branch` | Work in a [worktree, or on a branch in the project folder](/docs/dispatch/#worktree-or-branch): adds a line `!worktree` or `!branch` to the notes |
 | `--env <name>` | Run on this [other machine](/docs/environments/#choose-where-a-task-runs), by its name on the board |
 | `--clear-env` | Run where the project does |
 | `--due <date>` | Set the day it is due, as `YYYY-MM-DD`. No time of day (`invalid-due`) |
@@ -759,7 +761,7 @@ tsk reply T12 "Use postgres" --send
 
 ## dispatch
 
-Launches an assigned task's agent in its own Git worktree and a Herdr workspace or Rex tab, then sets the task `started`. [Dispatch](/docs/dispatch/#dispatch) explains names, prompts, and what the agent gets.
+Launches an assigned task's agent in its own Git worktree, or on a [branch in the project folder](/docs/dispatch/#worktree-or-branch), and a Herdr workspace or Rex tab, then sets the task `started`. [Dispatch](/docs/dispatch/#dispatch) explains names, prompts, and what the agent gets.
 
 ```text
 tsk dispatch <task> [--again] [--base <branch>] [--json] [--compact] [--state-dir <dir>]

@@ -26,7 +26,9 @@ use super::{
     exec::{look_up, FoundLaunch, LaunchAck},
     launch::LaunchUndo,
     naming::workspace_label,
-    record, AgentNaming, DispatchError, DispatchHost, HostKind,
+    record,
+    system::in_place::is_project_folder,
+    AgentNaming, DispatchError, DispatchHost, HostKind,
 };
 
 /// Where launch claims live, beside the store.
@@ -159,11 +161,7 @@ impl LaunchClaim {
         }
         let mut content = Vec::new();
         file.read_to_end(&mut content).map_err(failed)?;
-        // A process that died while writing left half a line: the one before it still holds.
-        let note = String::from_utf8_lossy(&content)
-            .lines()
-            .rev()
-            .find_map(|line| serde_json::from_str(line).ok());
+        let note = last_note(&content);
         let held = Held {
             file: Some(file),
             path,
@@ -223,12 +221,27 @@ impl LaunchClaim {
     /// may still happen, and the time it is given for that starts here, not when it was asked.
     /// When it cannot be written, the note before it stands.
     pub(super) fn leave(&self, stage: LaunchStage) -> Result<(), String> {
+        self.renote(|note| {
+            note.stage = stage;
+            note.record.at = SystemTime::now();
+        })
+    }
+
+    /// Note the workspace that the launch opened, at `stage`.
+    pub(super) fn note_session(&self, stage: LaunchStage, session: &str) -> Result<(), String> {
+        self.renote(|note| {
+            note.stage = stage;
+            note.record.session = session.to_string();
+        })
+    }
+
+    /// Note the last note again with a change, if there is one.
+    fn renote(&self, change: impl FnOnce(&mut LaunchNote)) -> Result<(), String> {
         let last = self.held().and_then(|held| held.last.clone());
         let Some(mut note) = last else {
             return Ok(());
         };
-        note.stage = stage;
-        note.record.at = SystemTime::now();
+        change(&mut note);
         self.note(&note)
     }
 
@@ -301,6 +314,61 @@ impl Drop for Held {
 /// is starting shares the open file, and the lock with it, until it runs.
 fn release(file: File) {
     let _ = file.unlock();
+}
+
+/// The launches of other tasks than `task` in this store: whether one runs right now, and what it,
+/// or an interrupted one, last noted.
+pub(super) fn others_launching(
+    state_dir: &Path,
+    task: Uuid,
+) -> Result<Vec<(Uuid, bool, Option<LaunchNote>)>, String> {
+    let directory = state_dir.join(LAUNCHING_DIR);
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("could not read the launches under way: {error}")),
+    };
+    let mut found = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let id = path
+            .file_name()
+            .and_then(|name| name.to_str()?.strip_suffix(".jsonl"))
+            .and_then(|id| id.parse::<Uuid>().ok());
+        let Some(id) = id.filter(|id| *id != task) else {
+            continue;
+        };
+        let read = || -> io::Result<(bool, Option<LaunchNote>)> {
+            let _gate = open_gate(&directory)?;
+            let mut file = File::open(&path)?;
+            let running = match file.try_lock_shared() {
+                Ok(()) => false,
+                Err(std::fs::TryLockError::WouldBlock) => true,
+                Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            };
+            let mut content = Vec::new();
+            // Windows lets nobody read a locked file: who launches there is not known.
+            let read = file.read_to_end(&mut content);
+            if !running {
+                release(file);
+                read?;
+            }
+            Ok((running, last_note(&content)))
+        };
+        match read() {
+            Ok((running, note)) => found.push((id, running, note)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("could not read a launch under way: {error}")),
+        }
+    }
+    Ok(found)
+}
+
+/// A process that died while writing left half a line: the one before it still holds.
+fn last_note(content: &[u8]) -> Option<LaunchNote> {
+    String::from_utf8_lossy(content)
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str(line).ok())
 }
 
 /// Take the directory's gate, waiting for whoever holds it: they open or remove one file.
@@ -543,7 +611,21 @@ impl LaunchNote {
     /// What this launch left in `self.project`, for a task that belongs to another project now:
     /// nothing there is the task's to use or remove. `None` when git lists no worktree of it.
     pub(super) fn left_elsewhere(&self, host: &mut impl DispatchHost) -> Option<String> {
-        let found = host.find_worktree(&self.project, self.worktree()).ok()??;
+        let mut by = self.worktree();
+        let in_place = is_project_folder(&self.project, by.path);
+        if in_place {
+            // The folder is always there: only the branch says that the launch left something.
+            by.branch = Some(&self.record.branch);
+        }
+        let found = host.find_worktree(&self.project, by).ok()??;
+        if in_place {
+            return Some(format!(
+                "an interrupted launch left {} checked out in {}, the task's project then; stop \
+                 any agent there and switch back",
+                self.record.branch,
+                self.project.display()
+            ));
+        }
         Some(format!(
             "an interrupted launch left {} in {}, the task's project then; stop any agent there \
              and remove it with git worktree remove",
@@ -591,6 +673,11 @@ pub(super) fn leftover(
         LaunchStage::Creating | LaunchStage::Created => {
             // Whoever noted that may have stopped before the launcher went.
             retire_launcher(host, &note.launcher)?;
+            // The project's own folder gets a new workspace each time: go on in the one it has.
+            let in_place = is_project_folder(&note.project, &worktree.path);
+            if in_place && !record.session.is_empty() && host.root_pane(&record.session).is_ok() {
+                return Ok(Leftover::Worktree(record));
+            }
             // Opening a worktree that is open already answers with its workspace.
             let opened = host
                 .open_worktree(&note.project, &worktree.path, label)

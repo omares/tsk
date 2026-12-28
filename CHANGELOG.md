@@ -39,6 +39,8 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - On a paired machine, `tsk approve` shows all that you sign and asks first. `--confirm <digest>` signs only the text you read ([approve](https://gettsk.sh/docs/cli/#approve)).
 - A runner asks at its own terminal before each launch, message, cleanup, and merge, unless you turn that off.
 - `tsk list` and the task page say which tasks need your approval.
+- `checkout = "branch"` in `config.toml` lets agents work on a branch in the project folder instead of a worktree, one task at a time ([worktree or branch](https://gettsk.sh/docs/dispatch/#worktree-or-branch)).
+- `!branch` or `!worktree`, in a task's notes or on the quick-add line, or as a flag of `tsk add` and `tsk edit`, decides for one task.
 - `pull_request = "off"` in `[dispatch]` or a project's settings: the default prompt asks agents for commits only, with no push or pull request ([setting](https://gettsk.sh/docs/storage/#pull-requests)).
 - `tsk help add` shows the shape of a JSON plan.
 - `--fields` on `tsk list` and `tsk watch` picks one key inside an object, such as `block.why` or `review.done` ([short output](https://gettsk.sh/docs/cli/#short-output)).

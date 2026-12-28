@@ -47,6 +47,7 @@ fn record(number: u64) -> Dispatch {
 /// A clean, unmerged row whose PR lookup found nothing yet.
 fn row(number: u64) -> CleanupRow {
     CleanupRow {
+        in_place: false,
         merge_check: None,
         check_failed: false,
         pr: CleanupPr {
@@ -968,4 +969,52 @@ fn a_failed_merge_card_lays_out_like_every_other_card() {
         );
     }
     assert!(body(&failed, 110, 30).starts_with("Merge failed: Pull request o/r#189"));
+}
+
+/// Without a worktree nothing is removed: the card offers only what cleanup does.
+#[test]
+fn a_task_in_the_project_folder_is_never_said_to_lose_anything() {
+    let in_place = |mut row: CleanupRow| {
+        row.in_place = true;
+        in_rex(row)
+    };
+    let texts = |prompt: &CleanupPrompt| {
+        let options = prompt.options().into_iter();
+        options.map(|option| option.text).collect::<Vec<_>>()
+    };
+    let single = |row| texts(&CleanupPrompt::single(in_place(row)));
+    let plain = [
+        "mark done · close agent tab · keep the branch",
+        "mark done · keep everything",
+    ];
+    assert_eq!(single(row(1)), plain);
+    assert_eq!(single(merged(1, 42)), plain);
+    assert_eq!(
+        single(open_pr(1, 42)),
+        [
+            "merge PR #42 to main · mark done · close agent tab · keep the branch",
+            "don't merge · mark done · close agent tab · keep the branch and the PR open",
+            "don't merge · mark done · keep everything",
+        ]
+    );
+
+    let unsaved = in_place(dirty(open_pr(1, 42), &["a.rs"]));
+    assert_eq!(
+        unsaved.verdict_line(),
+        "PR #42 is still open · 1 uncommitted file in the project folder (a.rs): left as they are"
+    );
+    assert_eq!(texts(&CleanupPrompt::single(unsaved)), plain, "no merge");
+
+    let bulk = |rows: Vec<CleanupRow>| texts(&CleanupPrompt::bulk(rows, BulkCleanup::default()));
+    assert_eq!(
+        bulk(vec![in_place(row(1)), in_rex(merged(2, 7))])[0],
+        "mark all 2 done · remove T2's worktree and agent tab · delete T2's branch · \
+         keep T1's branch · close T1's agent tab"
+    );
+    let open = bulk(vec![in_place(open_pr(1, 42)), in_place(row(2))]);
+    assert_eq!(
+        open[0],
+        "merge PR #42 (T1) · mark all 2 done · close T1's and T2's agent tabs"
+    );
+    assert!(open.iter().all(|text| !text.contains("remove")), "{open:?}");
 }

@@ -143,7 +143,10 @@ fn a_missing_worktree_closes_its_workspace_when_still_open() {
                 (0, 0, 0),
                 "{case}: nothing but the workspace is touched"
             );
-            assert_eq!(result.outcome(), crate::domain::CleanupOutcome::Missing);
+            assert_eq!(
+                result.outcome(),
+                Some(crate::domain::CleanupOutcome::Missing)
+            );
         }
     }
     fs::remove_dir_all(path).expect("cleanup");
