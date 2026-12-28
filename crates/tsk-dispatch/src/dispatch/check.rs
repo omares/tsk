@@ -509,6 +509,9 @@ pub fn preview_prompt(
     };
     let steps = rendered_steps(task);
     let artifacts = rendered_artifacts(task);
+    let has_remote = project
+        .as_deref()
+        .is_none_or(|project| host.has_remote(project));
     let rendered = profile.render(
         &RenderContext {
             number,
@@ -522,6 +525,7 @@ pub fn preview_prompt(
         },
         settings,
         Some(&dispatch_settings),
+        has_remote,
     );
     let mut env_names = rendered.env.keys().cloned().collect::<Vec<_>>();
     env_names.push(crate::domain::AGENT_ENV.to_string());

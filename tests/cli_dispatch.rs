@@ -1143,6 +1143,7 @@ fn windows_launcher_delivers_argv_and_env_verbatim_through_powershell() {
         },
         None,
         None,
+        true,
     );
     let launcher = dir.join("launcher.ps1");
     fs::write(&launcher, rendered.powershell_script()).expect("launcher");
@@ -1187,6 +1188,7 @@ fn run_windows_launcher(
         },
         None,
         None,
+        true,
     );
     let launcher = dir.join(format!(
         "launcher-{}.ps1",

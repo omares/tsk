@@ -286,6 +286,10 @@ impl DispatchHost for SystemDispatchHost {
         self.is_git_repo_impl(project)
     }
 
+    fn has_remote(&mut self, project: &Path) -> bool {
+        self.has_remote_impl(project)
+    }
+
     fn claim_launch(
         &mut self,
         task: Uuid,
