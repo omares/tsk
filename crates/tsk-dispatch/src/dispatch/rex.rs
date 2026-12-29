@@ -2363,70 +2363,36 @@ pub fn close_reviewers(
     ))
 }
 
-/// Close what a launch for task `number` in `worktree` opened as `workspace_id`, to take it back: its
-/// pane, or its tab ([`close_agent_tab`]). One already gone is closed. A session is never one.
-pub fn close_launched(
-    program: &Path,
-    here: &RexHere,
-    workspace_id: &str,
-    number: u64,
-    worktree: &Path,
-) -> Result<(), String> {
-    if workspace_id.starts_with(PENDING_PREFIX) {
-        return Ok(());
-    }
-    let at = workspace(workspace_id)?;
-    match at.place {
-        Place::Tab(window) => close_agent_tab(
-            program,
-            at,
-            window,
-            (number, worktree),
-            here,
-            Closing::Launch,
-        ),
-        Place::Pane(block) => close_agent_pane(program, at, block, None),
-        Place::Session => Err(format!(
-            "rex session {} is a dispatch from before tabs; close it yourself if its work is done",
-            at.session
-        )),
-    }
-    .map(|_| ())
-}
-
-/// Close the recorded workspace of task `number`'s dispatch: the agent's tab ([`close_agent_tab`]) or
-/// pane, never the session around it. A session a dispatch from before tabs
+/// Close the recorded workspace of task `number`, whose agent works in `worktree`: the agent's tab
+/// ([`close_agent_tab`]) or pane, never the session around it. A session a dispatch from before tabs
 /// opened closes only while it is plainly that task's alone. One already gone is closed.
-pub fn close_task_workspace(
+pub fn close_workspace(
     program: &Path,
     here: &RexHere,
     workspace_id: &str,
-    number: u64,
-    worktree: &Path,
+    task: (u64, &Path),
+    closing: Closing,
 ) -> Result<WorkspaceClosed, String> {
     if workspace_id.starts_with(PENDING_PREFIX) {
         return Ok(WorkspaceClosed::whole());
     }
     let at = workspace(workspace_id)?;
-    match at.place {
-        Place::Tab(window) => close_agent_tab(
-            program,
-            at,
-            window,
-            (number, worktree),
-            here,
-            Closing::Dispatch,
-        ),
-        Place::Pane(block) => close_agent_pane(program, at, block, Some((number, worktree))),
-        Place::Session => {
-            close_legacy_session(program, at.session, number).map(|()| WorkspaceClosed::whole())
+    match (at.place, closing) {
+        (Place::Tab(window), _) => close_agent_tab(program, at, window, task, here, closing),
+        (Place::Pane(block), _) => close_agent_pane(program, at, block, task, closing),
+        (Place::Session, Closing::Dispatch) => {
+            close_legacy_session(program, at.session, task.0).map(|()| WorkspaceClosed::whole())
         }
+        (Place::Session, Closing::Launch) => Err(format!(
+            "rex session {} is a dispatch from before tabs; close it yourself if its work is done",
+            at.session
+        )),
     }
 }
 
-/// Why an agent's tab closes.
+/// Why an agent's tab or pane closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Closing {
+pub enum Closing {
     /// Its dispatch is cleaned up, the task's reviewers with it.
     Dispatch,
     /// Its launch is taken back: the agent was just started there, so not finding it is unsure.
@@ -2597,10 +2563,10 @@ fn close_exited_reviewers(
     Ok(any)
 }
 
-/// Close the recorded pane `recorded` of a `task`, wherever it is now, with the task's reviewer
+/// Close the recorded pane `recorded` of task `number`, wherever it is now, with the task's reviewer
 /// panes ([`close_reviewers`], and those in the tab whose reviewer has exited) and the pane its
-/// agent runs in when that is another one in the tab. The tab and everything else in it stay. Without a task, for a launch taken back, only the
-/// recorded pane closes. One that is gone is closed.
+/// agent runs in when that is another one in the tab. The tab and everything else in it stay. For a
+/// launch taken back, only the recorded pane closes. One that is gone is closed.
 ///
 /// The recorded pane goes last: only it leads to the agent's other one, for a close that has to be
 /// repeated.
@@ -2608,17 +2574,18 @@ fn close_agent_pane(
     program: &Path,
     at: Workspace,
     recorded: &str,
-    task: Option<(u64, &Path)>,
+    (number, worktree): (u64, &Path),
+    closing: Closing,
 ) -> Result<WorkspaceClosed, String> {
-    let mut done = match task {
-        Some((number, worktree)) => close_reviewers(program, number, worktree)?,
-        None => WorkspaceClosed::default(),
+    let mut done = match closing {
+        Closing::Dispatch => close_reviewers(program, number, worktree)?,
+        Closing::Launch => WorkspaceClosed::default(),
     };
     for _ in 0..3 {
         let Some((session, blocks)) = workspace_blocks(program, at)? else {
             return Ok(done);
         };
-        if let Some((number, worktree)) = task {
+        if closing == Closing::Dispatch {
             let name = format!("t{number}-");
             let found = (session.as_str(), blocks.as_slice());
             done.closed |=
@@ -2930,7 +2897,9 @@ mod tests {
         ));
         assert!(kill_session(Path::new("rex"), "w9").is_err());
         let here = RexHere::default();
-        assert!(close_launched(Path::new("rex"), &here, "w9", 1, Path::new("/w")).is_err());
+        let task = (1, Path::new("/w"));
+        let closed = close_workspace(Path::new("rex"), &here, "w9", task, Closing::Launch);
+        assert!(closed.is_err());
     }
 
     #[test]

@@ -634,8 +634,6 @@ pub trait DispatchHost {
     /// The pause before cleanup checks a worktree again that files still in use blocked: a
     /// closed workspace's agent may take a moment to exit.
     fn wait_before_retry(&mut self) {}
-    /// Close a Herdr workspace without touching its checkout (Windows cleanup closes before it
-    /// checks and removes).
     /// Close the workspace of task `number`'s dispatch, `record`. Rex needs the task to
     /// tell its agent from other work in a session a dispatch from before tabs opened.
     fn close_task_workspace(
@@ -660,7 +658,8 @@ pub trait DispatchHost {
     fn close_launched(&mut self, record: &Dispatch, _number: u64) -> Result<(), String> {
         self.close_workspace(&record.session).map(|_| ())
     }
-    /// Close a whole workspace of a host where only one agent is in it.
+    /// Close a Herdr workspace without touching its checkout (Windows cleanup closes before it
+    /// checks and removes).
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<WorkspaceClosed, String> {
         Err("workspace close is not supported by this host".into())
     }

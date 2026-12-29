@@ -87,6 +87,12 @@ impl Shared {
         clean_with_host(&mut self.state, self.id, HostKind::Rex, &mut self.host)
     }
 
+    /// Close the recorded pane.
+    fn close(&self, closing: rex::Closing) -> Result<WorkspaceClosed, String> {
+        let (rex, here) = (self.root.join("rex"), rex::RexHere::default());
+        rex::close_workspace(&rex, &here, PANE, (1, &self.worktree()), closing)
+    }
+
     /// Every pane moved to `session:there`.
     fn move_away(&self) {
         self.sessions(&["session:stub", "session:there"]);
@@ -437,14 +443,7 @@ fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     fs::write(shared.root.join("close-moves"), "session:stub").expect("marker");
     shared.clear_log();
     shared.resolves("session:there");
-    rex::close_launched(
-        &shared.root.join("rex"),
-        &rex::RexHere::default(),
-        PANE,
-        1,
-        &shared.worktree(),
-    )
-    .expect("closed");
+    shared.close(rex::Closing::Launch).expect("closed");
     assert_eq!(shared.closed(), ["block:b", "block:b"]);
     let log = rex_log(&shared.root);
     let sessions: Vec<_> = log
@@ -458,14 +457,7 @@ fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     let shared = Shared::new("pane-closed");
     shared.holds(&[]);
     shared.clear_log();
-    rex::close_launched(
-        &shared.root.join("rex"),
-        &rex::RexHere::default(),
-        PANE,
-        1,
-        &shared.worktree(),
-    )
-    .expect("closed");
+    shared.close(rex::Closing::Launch).expect("closed");
     assert!(shared.closed().is_empty());
 }
 
@@ -475,14 +467,7 @@ fn the_agents_new_pane_beside_a_recorded_one_is_closed_with_it() {
     shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
     let close = || {
         shared.clear_log();
-        let program = shared.root.join("rex");
-        rex::close_task_workspace(
-            &program,
-            &rex::RexHere::default(),
-            PANE,
-            1,
-            &shared.worktree(),
-        )
+        shared.close(rex::Closing::Dispatch)
     };
     shared.works_in("block:c", &shared.worktree());
     close().expect("closed");
@@ -1350,17 +1335,7 @@ fn a_pane_that_rex_does_not_name_is_looked_for_as_a_pane() {
 fn a_relaunch_whose_pane_is_gone_opens_by_the_setting_of_now() {
     let mut shared = Shared::new("place-again");
     shared.holds(&[]);
-    let config = "[agent.implementer]\ncommand = [\"runner\"]\nplacement = \"split\"\n";
-    shared.profiles = profiles_from(config);
-    // Rex is asked session by session, so each block is found where it is.
-    fs::write(shared.root.join("resolve-missing"), "").expect("flag");
-    shared.host = SystemDispatchHost::in_state_dir(shared.root.join("state"))
-        .on(HostKind::Rex)
-        .with_rex(shared.root.join("rex"))
-        .in_rex(rex::RexHere {
-            block: Some("block:board".into()),
-            session: None,
-        });
+    shared.tsk_in("block:board", "split");
     let result = shared.relaunch().expect("relaunch");
     assert_eq!(result.record.session, SPLIT);
     let log = rex_log(&shared.root);

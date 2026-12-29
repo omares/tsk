@@ -748,8 +748,8 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
   a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`). One that has
   exited runs nowhere, and is closed only while the recorded pane leads to its tab.
-- The tab of an agent that dispatches from it may hold another task's agent by now, or the board. Closing
-  such a tab closes only the task's own panes (`rex::close_agent_tab`), and unsure leaves the tab. A pane
+- The tab of an agent that dispatches from it may hold another task's agent by now, or the pane
+  tsk runs in. Closing such a tab closes only the task's own panes (`rex::close_agent_tab`), and unsure leaves the tab. A pane
   labelled for another task is never read as this one's agent under another label (`rex::without_agent`).
   So a cleaned record may name a tab that is still open: a relaunch refuses only when the agent itself may
   run there (`rex::refuse_open`).

@@ -180,7 +180,7 @@ fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
     focus_agent_with_host(&request(), &mut host).expect("focused");
     assert!(temp.calls("set_layer_state").is_empty(), "it is in sight");
 
-    // The agent's may be the only pane left in the tab, which has nothing tiled then.
+    // Every pane that is left in the tab may be a floating one.
     let minimized = r#","state":"minimized""#;
     layers("", minimized);
     focus_agent_with_host(&request(), &mut host).expect("focused");

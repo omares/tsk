@@ -707,7 +707,7 @@ impl DispatchHost for SystemDispatchHost {
         record: &Dispatch,
         number: u64,
     ) -> Result<WorkspaceClosed, String> {
-        self.close_task_workspace_impl(record, number)
+        self.close_task_workspace_impl(record, number, rex::Closing::Dispatch)
     }
 
     fn close_left_reviewers(
@@ -719,7 +719,8 @@ impl DispatchHost for SystemDispatchHost {
     }
 
     fn close_launched(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
-        self.close_launched_impl(record, number)
+        self.close_task_workspace_impl(record, number, rex::Closing::Launch)
+            .map(|_| ())
     }
 
     fn close_workspace(&mut self, workspace_id: &str) -> Result<WorkspaceClosed, String> {

@@ -1343,8 +1343,9 @@ fn a_rex_launch_taken_back_closes_its_tab_where_it_moved() {
     assert_eq!(tab.as_str(), STUB_TAB);
     rex_move_tab(&root);
     fs::write(root.join("rex.log"), "").expect("log");
-    let closed = rex::close_launched(&stub, &rex::RexHere::default(), &tab, 1, &created.path);
-    assert_eq!(closed, Ok(()));
+    let (here, task) = (rex::RexHere::default(), (1, created.path.as_path()));
+    let closed = rex::close_workspace(&stub, &here, &tab, task, rex::Closing::Launch);
+    assert_eq!(closed, Ok(WorkspaceClosed::whole()));
     host.remove_host_worktree(&tab).expect("taken back");
     let log = rex_log(&root);
     assert!(
