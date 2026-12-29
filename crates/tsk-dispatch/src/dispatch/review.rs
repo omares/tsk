@@ -13,7 +13,7 @@ use crate::agents::{AgentProfile, AgentProfiles, RenderContext};
 use crate::domain::{AgentHost, BlockOn, Dispatch, DomainState, HumanStatus, Task, TaskScope};
 
 use super::{
-    launcher::{launcher_command, powershell_launch_line, sh_launch_line},
+    launcher::{launcher_command, launcher_key, powershell_launch_line, sh_launch_line},
     naming::{agent_name, rendered_artifacts, rendered_steps},
     route::{other_host, owned_elsewhere},
     system::git::normalize_windows_path,
@@ -53,7 +53,7 @@ pub fn review_label(number: u64, reviewer: &str) -> String {
     format!("{head}{}", &hash[..keep])
 }
 
-fn short_hash_hex(input: &str) -> String {
+pub(super) fn short_hash_hex(input: &str) -> String {
     let mut hash: u32 = 0x811c_9dc5;
     for byte in input.bytes() {
         hash ^= u32::from(byte);
@@ -65,21 +65,23 @@ fn short_hash_hex(input: &str) -> String {
 /// Whether `label` has the shape [`review_label`] produces: `review-t<digits>-<non-empty>`,
 /// `review-t<digits>_<non-empty>`, or `review-t<digits>`.
 pub fn is_review_label(label: &str) -> bool {
-    let Some(rest) = label.strip_prefix("review-t") else {
-        return false;
+    reviewed_task(label).is_some()
+}
+
+/// The digits of a [`is_review_label`].
+fn reviewed_task(label: &str) -> Option<&str> {
+    let rest = label.strip_prefix("review-t")?;
+    let (number, named) = match rest.find(['-', '_']) {
+        Some(sep) => (&rest[..sep], rest.len() > sep + 1),
+        None => (rest, true),
     };
-    let Some(sep) = rest.find(['-', '_']) else {
-        return !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit());
-    };
-    let (number, profile) = (&rest[..sep], &rest[sep + 1..]);
-    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && !profile.is_empty()
+    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && named).then_some(number)
 }
 
 /// Whether `label` is one of a reviewer of task `number`.
 pub(super) fn is_review_of(label: &str, number: u64) -> bool {
-    let rest = label.strip_prefix(&format!("review-t{number}"));
-    is_review_label(label)
-        && rest.is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+    reviewed_task(label).is_some_and(|task| task == number.to_string())
 }
 
 /// Launcher key for a reviewer launch: double-hyphen delimiter separates `session` from
@@ -447,7 +449,7 @@ pub fn launch_reviewer_with_host(
         .map_err(ReviewLaunchError::Host)?;
     let platform = host.platform();
     let label = review_label(eligible.number, &eligible.reviewer);
-    let launcher_key = review_launcher_key(&eligible.record.session, &eligible.reviewer);
+    let launcher_key = review_launcher_key(&launcher_key(&eligible.record), &eligible.reviewer);
     let base = review_base(&eligible.record);
     let steps = rendered_steps(task);
     let artifacts = rendered_artifacts(task);

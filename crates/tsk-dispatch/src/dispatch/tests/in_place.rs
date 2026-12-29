@@ -353,6 +353,35 @@ fn a_done_task_in_a_shared_tab_holds_the_folder_only_with_its_own_agent() {
     folder.dispatch(second, false).expect("free");
 }
 
+#[test]
+fn cleaning_a_relaunched_pane_in_the_folder_leaves_no_launcher() {
+    let mut folder = Folder::new("in-place-pane-launcher");
+    let first = folder.task("First", None);
+    folder.dispatch(first, false).expect("first");
+    let record = folder.state.get(first).unwrap().dispatch.clone().unwrap();
+    let record = Dispatch {
+        session: "session:stub/block:b".into(),
+        ..record
+    };
+    folder.state.record_dispatch(first, record).expect("record");
+    folder.save();
+    rex_block_runs(&folder.root, "block:b", "");
+    let launchers = |folder: &Folder| {
+        let files = fs::read_dir(folder.root.join("state/launchers")).expect("launchers");
+        files
+            .filter(|file| {
+                let name = file.as_ref().expect("file").file_name();
+                name.to_string_lossy().contains("rex-pane")
+            })
+            .count()
+    };
+    folder.dispatch(first, true).expect("relaunch");
+    assert_eq!(launchers(&folder), 1);
+    let host = &mut folder.host;
+    clean_with_host(&mut folder.state, first, HostKind::Rex, host).expect("clean");
+    assert_eq!(launchers(&folder), 0);
+}
+
 /// Two launches at once, or one whose record is not saved yet: each has its note before it
 /// switches anything.
 #[test]

@@ -7,7 +7,8 @@ use uuid::Uuid;
 use crate::domain::{AgentHost, Dispatch, DomainState, TaskScope};
 
 use super::super::{
-    check::project_there, pr, rex, route::owned_elsewhere, DispatchHost, HostKind, HostPlatform,
+    check::project_there, launcher::launcher_key, pr, rex, route::owned_elsewhere, DispatchHost,
+    HostKind, HostPlatform,
 };
 use super::{
     removal::{
@@ -237,7 +238,7 @@ pub(in crate::dispatch) fn clean_here(
             workspace,
         )
     };
-    host.remove_launcher(&preview.record.session);
+    host.remove_launcher(&launcher_key(&preview.record));
     // A Rex launcher is written under the worktree's provisional id before its tab exists;
     // it is still there when the tab opened but the launcher never reached its own `rm`.
     if preview.record.host == AgentHost::Rex {
@@ -289,7 +290,7 @@ fn clean_in_place(
     } else {
         untouched_workspace(host_kind, &preview.inspection)
     };
-    host.remove_launcher(session);
+    host.remove_launcher(&launcher_key(&preview.record));
     Ok(CleanupResult {
         warning: None,
         workspace_warning: None,

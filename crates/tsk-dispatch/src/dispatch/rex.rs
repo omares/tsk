@@ -380,8 +380,10 @@ pub fn close_block(program: &Path, pane: &str) -> Result<(), String> {
     if !is_session_id(session) || session.starts_with(PENDING_PREFIX) {
         return Err(format!("{session} is not a Rex session"));
     }
-    let request = json!({"session_id": session, "block_id": block}).to_string();
-    rex_json(rex(program, &["api", "call", "block.close", &request])?).map(drop)
+    match close_block_in(program, session, block)? {
+        true => Ok(()),
+        false => Err(format!("rex block {pane} not found")),
+    }
 }
 
 /// Look up a reviewer block labelled exactly `label` in the recorded workspace `workspace_id`,
@@ -483,8 +485,9 @@ pub fn open_review_block(
         .ok_or_else(|| RootPaneError::WorkspaceGone(format!("rex {} not found", described(at))))?;
     let anchor_entry = match at.place {
         // Beside the agent or where it was, never beside a neighbour.
-        Place::Pane(recorded) => agent_among(&blocks, at, builder_agent)
-            .or_else(|| blocks.iter().find(|block| id_of(block) == Some(recorded))),
+        Place::Pane(recorded) => {
+            agent_among(&blocks, at, builder_agent).or_else(|| block_by_id(&blocks, recorded))
+        }
         Place::Tab(_) | Place::Session => builder_agent
             .and_then(|agent| blocks.iter().find(|block| label_of(block) == Some(agent)))
             .or_else(|| {
@@ -500,12 +503,9 @@ pub fn open_review_block(
             noun(workspace_id)
         ))
     })?;
-    let anchor_block = anchor_entry
-        .get("block_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            RootPaneError::Failed(format!("rex block ls gave no id in {workspace_id}"))
-        })?;
+    let anchor_block = id_of(anchor_entry).ok_or_else(|| {
+        RootPaneError::Failed(format!("rex block ls gave no id in {workspace_id}"))
+    })?;
     let anchor = pane_id(&session, anchor_block);
     add_block(program, &anchor, label, cwd, command).map_err(RootPaneError::Failed)
 }
@@ -925,7 +925,7 @@ fn pane_tab_blocks(
     let mut now = session.to_string();
     for _ in 0..3 {
         let blocks = session_blocks(program, &now)?.unwrap_or_default();
-        if let Some(entry) = blocks.iter().find(|entry| id_of(entry) == Some(block)) {
+        if let Some(entry) = block_by_id(&blocks, block) {
             let window = window_of(entry)
                 .map(str::to_string)
                 .ok_or_else(|| format!("rex block ls gave no readable tab for {block} in {now}"))?;
@@ -982,6 +982,10 @@ fn session_blocks(program: &Path, session: &str) -> Result<Option<Vec<Value>>, S
 
 fn label_of(block: &Value) -> Option<&str> {
     block.get("label").and_then(Value::as_str)
+}
+
+fn block_by_id<'a>(blocks: &'a [Value], id: &str) -> Option<&'a Value> {
+    blocks.iter().find(|block| id_of(block) == Some(id))
 }
 
 fn id_of(block: &Value) -> Option<&str> {
@@ -1049,30 +1053,11 @@ fn labelled_blocks(program: &Path, label: &str) -> Result<Vec<(String, String)>,
     Ok(found)
 }
 
-/// The tab a launch opened for `label` without learning its id: the one whose agent runs in the
-/// launch's `worktree`. `None` when no agent of that name runs in a tab that was not there
-/// `before`. Another board's task can have the same one, so when Rex shows no program of it in
-/// the worktree, or shows several, it is nobody's to choose.
-pub fn opened_tab(
-    program: &Path,
-    label: &str,
-    worktree: &Path,
-    before: &[String],
-) -> Result<Option<String>, String> {
-    opened_place(program, label, worktree, before, false)
-}
-
-/// [`opened_tab`] for a launch that opened one pane in a tab it shares: that pane.
-pub fn opened_pane(
-    program: &Path,
-    label: &str,
-    worktree: &Path,
-    before: &[String],
-) -> Result<Option<String>, String> {
-    opened_place(program, label, worktree, before, true)
-}
-
-fn opened_place(
+/// What a launch opened for `label` without learning its id: the tab whose agent runs in the
+/// launch's `worktree`, or that `one_pane` of a tab the launch shares. `None` when no agent of that
+/// name runs in a place that was not there `before`. Another board's task can have the same one, so
+/// when Rex shows no program of it in the worktree, or shows several, it is nobody's to choose.
+pub fn opened_place(
     program: &Path,
     label: &str,
     worktree: &Path,
@@ -1299,15 +1284,9 @@ fn find_agent_entry(
 /// labelled for the task. Once it is not, only a pane that names the task can be: without `agent`
 /// a neighbour may be anyone's.
 fn agent_among<'a>(blocks: &'a [Value], at: Workspace, agent: Option<&str>) -> Option<&'a Value> {
-    let task = agent
-        .and_then(|agent| agent.split_once('-'))
-        .map(|(task, _)| format!("{task}-"));
+    let task_of = |label: &str| label.split_once('-').map(|(task, _)| task.to_string());
     let of_task = |label: &str| {
-        is_agent_label(label)
-            && match agent {
-                Some(_) => task.as_deref().is_some_and(|task| label.starts_with(task)),
-                None => true,
-            }
+        is_agent_label(label) && agent.is_none_or(|agent| task_of(agent) == task_of(label))
     };
     let labelled = |wanted: &dyn Fn(&str) -> bool| {
         blocks
@@ -1315,10 +1294,8 @@ fn agent_among<'a>(blocks: &'a [Value], at: Workspace, agent: Option<&str>) -> O
             .find(|block| label_of(block).is_some_and(wanted))
     };
     if let Place::Pane(recorded) = at.place {
-        let own = blocks
-            .iter()
-            .find(|block| id_of(block) == Some(recorded))
-            .filter(|block| label_of(block).is_some_and(of_task));
+        let own =
+            block_by_id(blocks, recorded).filter(|block| label_of(block).is_some_and(of_task));
         if own.is_some() || agent.is_none() {
             return own;
         }
@@ -1336,12 +1313,6 @@ pub fn is_agent_label(label: &str) -> bool {
                 && number.bytes().all(|byte| byte.is_ascii_digit())
                 && !profile.is_empty()
         })
-}
-
-/// The task an agent label ([`is_agent_label`]) is of.
-fn labelled_number(label: &str) -> Option<u64> {
-    let (number, _) = label.strip_prefix('t')?.split_once('-')?;
-    is_agent_label(label).then(|| number.parse().ok())?
 }
 
 /// Ask Rex about the agent in `pane` (`<session>/<block>`), with the block's label.
@@ -1893,8 +1864,8 @@ pub fn close_task_workspace(program: &Path, workspace_id: &str, number: u64) -> 
 
 /// Close the recorded pane `recorded` of task `number`, wherever it is now, with the task's
 /// reviewer panes in its tab and the pane its agent runs in when that is another one there. The
-/// tab and everything else in it stay. Without a number the task is the one the pane is labelled
-/// for. A pane that is gone is closed.
+/// tab and everything else in it stay. Without a number, for a launch taken back, only the
+/// recorded pane closes. One that is gone is closed.
 ///
 /// The recorded pane goes last: only it leads to the others, for a close that has to be repeated.
 fn close_agent_pane(
@@ -1907,10 +1878,6 @@ fn close_agent_pane(
         let Some((session, blocks)) = workspace_blocks(program, at)? else {
             return Ok(());
         };
-        let number = number.or_else(|| {
-            let own = blocks.iter().find(|block| id_of(block) == Some(recorded));
-            labelled_number(own.and_then(label_of)?)
-        });
         let agent = number
             .and_then(|number| agent_among(&blocks, at, Some(&format!("t{number}-"))))
             .and_then(id_of);
@@ -1923,11 +1890,11 @@ fn close_agent_pane(
             .filter_map(id_of)
             .chain(agent)
             .filter(|block| *block != recorded);
-        let mut moved = false;
-        for block in beside.chain([recorded]) {
-            moved |= !close_block_in(program, &session, block)?;
+        // One of these that is gone has closed by itself, or moved with the recorded pane.
+        for block in beside {
+            close_block_in(program, &session, block)?;
         }
-        if !moved {
+        if close_block_in(program, &session, recorded)? {
             return Ok(());
         }
     }

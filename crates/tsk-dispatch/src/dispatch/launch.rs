@@ -26,7 +26,9 @@ use super::{
     },
     exec::{reconcile, ClaimedLaunch, EnvironmentExecutor, LaunchQuery, Reconciled},
     host::worktree_path,
-    launcher::{launcher_command, own_launcher, powershell_launch_line, sh_launch_line},
+    launcher::{
+        launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
+    },
     naming::{
         agent_name, approved_brief, free_branch, rendered_artifacts, rendered_steps,
         workspace_label, DispatchNames,
@@ -832,11 +834,7 @@ pub(super) fn launch_here(
     };
     // A pane that is handed two lines runs them in turn; two tabs run side by side.
     let launcher = match host.launches_as_command() {
-        // The record may name another pane after this launch. A cleanup still finds it by this.
-        true if rex::names_pane(&record.session) => {
-            own_launcher(&rex::pending_id(Path::new(&record.worktree)))
-        }
-        true => own_launcher(&record.session),
+        true => own_launcher(&launcher_key(&record)),
         false => record.session.clone(),
     };
     let mut note = LaunchNote {

@@ -741,7 +741,8 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   labelled for the task there once the recorded one is not. A neighbour is never asked what it runs.
 - A recorded pane is closed with `block.close`, after the task's reviewer panes in its tab, and
   never with the tab. A relaunch into a new pane records that one (`rex::record_id`): the old one is
-  closed, and nothing leads from it to the agent.
+  closed, and nothing leads from it to the agent. So launchers are named by `launcher_key`, not by
+  the session.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

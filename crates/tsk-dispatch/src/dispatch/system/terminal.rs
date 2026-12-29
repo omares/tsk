@@ -185,17 +185,15 @@ impl SystemDispatchHost {
         let session = &note.record.session;
         let worktree = Path::new(&note.record.worktree);
         let before = note.tabs_before.as_deref().unwrap_or_default();
-        let opened_pane = || rex::opened_pane(&self.rex, &note.agent, worktree, before);
+        let opened =
+            |one_pane| rex::opened_place(&self.rex, &note.agent, worktree, before, one_pane);
         if session.starts_with(rex::PENDING_PREFIX) {
-            return match note.shares_tab {
-                true => opened_pane(),
-                false => rex::opened_tab(&self.rex, &note.agent, worktree, before),
-            };
+            return opened(note.shares_tab);
         }
         match rex::agent_block(&self.rex, session, Some(&note.agent)) {
             Ok(pane) => Ok(Some(rex::record_id(session, &pane))),
             // A relaunch closes the recorded pane once the agent's new one is open.
-            Err(RootPaneError::WorkspaceGone(_)) if rex::names_pane(session) => opened_pane(),
+            Err(RootPaneError::WorkspaceGone(_)) if rex::names_pane(session) => opened(true),
             Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
             Err(RootPaneError::Failed(reason)) => Err(reason),
         }

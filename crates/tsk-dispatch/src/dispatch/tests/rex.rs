@@ -2778,7 +2778,7 @@ fn the_tab_an_interrupted_launch_opened_is_new_and_the_only_one() {
     };
     let opened = |before: &[&str]| {
         let before: Vec<_> = before.iter().map(|tab| tab.to_string()).collect();
-        rex::opened_tab(&stub, "t1-implementer", &worktree, &before)
+        rex::opened_place(&stub, "t1-implementer", &worktree, &before, false)
     };
     // What runs in each block, and where.
     let runs = |block: &str, process: serde_json::Value| {
