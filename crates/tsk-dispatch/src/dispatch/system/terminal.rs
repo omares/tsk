@@ -3,11 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::domain::Dispatch;
+
 use super::super::{
     host::{self, worktree_path},
     review::ReviewPane,
     rex, CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PaneAnchor, PromptError,
-    RenameError, Reuse, RootPaneError,
+    RenameError, Reuse, RootPaneError, WorkspaceClosed,
 };
 use super::git::system_remove_git_worktree;
 use super::herdr::{
@@ -169,22 +171,31 @@ impl SystemDispatchHost {
         &mut self,
         note: &super::super::LaunchNote,
     ) -> Result<Option<String>, String> {
-        if self.rex() && note.record.session.starts_with(rex::PENDING_PREFIX) {
-            return rex::opened_tab(
-                &self.rex,
-                &note.agent,
-                Path::new(&note.record.worktree),
-                note.tabs_before.as_deref().unwrap_or_default(),
-            );
+        if self.rex() {
+            return self.launched_in_rex(note);
         }
         // The launch learned its workspace. It may have been closed since, its agent with it.
         let session = &note.record.session;
-        let open = match self.rex() {
-            true => rex::agent_block(&self.rex, session, Some(&note.agent)).map(drop),
-            false => herdr_pane_list(&self.herdr, session).map(drop),
-        };
-        match open {
-            Ok(()) => Ok(Some(session.clone())),
+        match herdr_pane_list(&self.herdr, session) {
+            Ok(_) => Ok(Some(session.clone())),
+            Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
+            Err(RootPaneError::Failed(reason)) => Err(reason),
+        }
+    }
+
+    fn launched_in_rex(&self, note: &super::super::LaunchNote) -> Result<Option<String>, String> {
+        let session = &note.record.session;
+        let worktree = Path::new(&note.record.worktree);
+        let before = note.tabs_before.as_deref().unwrap_or_default();
+        let opened =
+            |one_pane| rex::opened_place(&self.rex, &note.agent, worktree, before, one_pane);
+        if session.starts_with(rex::PENDING_PREFIX) {
+            return opened(note.shares_tab);
+        }
+        match rex::agent_block(&self.rex, session, Some(&note.agent), Some(worktree)) {
+            Ok(pane) => Ok(Some(rex::record_id(session, &pane))),
+            // A relaunch closes the recorded pane once the agent's new one is open.
+            Err(RootPaneError::WorkspaceGone(_)) if rex::names_pane(session) => opened(true),
             Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
             Err(RootPaneError::Failed(reason)) => Err(reason),
         }
@@ -192,7 +203,7 @@ impl SystemDispatchHost {
 
     pub(super) fn tabs_named_impl(&mut self, agent: &str) -> Result<Vec<String>, String> {
         match self.rex() {
-            true => rex::labelled_tabs(&self.rex, agent),
+            true => rex::labelled_places(&self.rex, agent),
             false => Ok(Vec::new()),
         }
     }
@@ -223,7 +234,7 @@ impl SystemDispatchHost {
 
     pub(super) fn root_pane_impl(&mut self, workspace_id: &str) -> Result<String, RootPaneError> {
         if self.rex() {
-            return rex::agent_block(&self.rex, workspace_id, None);
+            return rex::agent_block(&self.rex, workspace_id, None, None);
         }
         let list = herdr_pane_list(&self.herdr, workspace_id)?;
         herdr_agent_pane(&list, None).ok_or_else(|| herdr_missing_builder_pane(&list, workspace_id))
@@ -273,7 +284,7 @@ impl SystemDispatchHost {
         agent: &str,
     ) -> Result<String, RootPaneError> {
         if self.rex() {
-            return rex::agent_block(&self.rex, workspace_id, Some(agent));
+            return rex::agent_block(&self.rex, workspace_id, Some(agent), None);
         }
         let list = herdr_pane_list(&self.herdr, workspace_id)?;
         herdr_agent_pane(&list, Some(agent))
@@ -282,11 +293,13 @@ impl SystemDispatchHost {
 
     pub(super) fn find_agent_impl(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
+        let workspace_id = &record.session;
         if self.rex() {
-            return rex::find_agent(&self.rex, workspace_id, agent);
+            let worktree = Path::new(&record.worktree);
+            return rex::find_agent(&self.rex, workspace_id, agent, worktree);
         }
         // The pane list that finds the pane carries its label: no `pane get` for it later.
         let list = herdr_pane_list(&self.herdr, workspace_id)?;
@@ -313,11 +326,13 @@ impl SystemDispatchHost {
 
     pub(super) fn labelled_review_pane_impl(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         label: &str,
     ) -> Result<Option<ReviewPane>, RootPaneError> {
+        let workspace_id = &record.session;
         if self.rex() {
-            return rex::review_block(&self.rex, workspace_id, label);
+            let worktree = Path::new(&record.worktree);
+            return rex::review_block(&self.rex, workspace_id, label, worktree);
         }
         let list = herdr_pane_list(&self.herdr, workspace_id)?;
         let Some((pane_id, has_agent, cwd)) = herdr_review_pane_entry(&list, label) else {
@@ -503,13 +518,27 @@ impl SystemDispatchHost {
 
     pub(super) fn close_task_workspace_impl(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         number: u64,
-    ) -> Result<(), String> {
+    ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
-            return rex::close_task_workspace(&self.rex, workspace_id, number);
+            let worktree = Path::new(&record.worktree);
+            return rex::close_task_workspace(&self.rex, &record.session, number, worktree);
         }
-        self.close_workspace_impl(workspace_id)
+        self.close_workspace_impl(&record.session)?;
+        Ok(WorkspaceClosed::whole())
+    }
+
+    pub(super) fn close_left_reviewers_impl(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<Option<String>, String> {
+        match self.rex() && rex::names_pane(&record.session) {
+            true => rex::close_reviewers(&self.rex, number, Path::new(&record.worktree))
+                .map(|closed| closed.left),
+            false => Ok(None),
+        }
     }
 
     pub(super) fn close_workspace_impl(&mut self, workspace_id: &str) -> Result<(), String> {

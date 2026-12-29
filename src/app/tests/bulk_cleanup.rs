@@ -47,6 +47,8 @@ struct BulkHost {
     hold_closes: bool,
     held_closes: Vec<(Vec<(Dispatch, u64)>, crate::dispatch::CloseJob)>,
     held_inspections: Vec<(Vec<CleanupPlanRow>, crate::dispatch::InspectionBatch)>,
+    /// How often a host was asked what is open.
+    inspections: usize,
 }
 
 impl DispatchHost for BulkHost {
@@ -103,8 +105,9 @@ impl DispatchHost for BulkHost {
         &mut self,
         _: &Path,
         record: &Dispatch,
-        _: HostKind,
+        host_kind: HostKind,
     ) -> Result<CleanupInspection, String> {
+        self.inspections += usize::from(host_kind.is_hosted());
         Ok(CleanupInspection {
             in_place: false,
             unreachable_remote: None,
@@ -1595,4 +1598,56 @@ fn a_card_waits_for_the_workspaces_of_its_gone_worktrees() {
     assert!(run.finished());
     let why = "could not close workspace w-clean: nobody answers".to_string();
     assert_eq!(run.workspaces, vec![("T1".to_string(), Err(why))]);
+}
+
+/// A look at a recorded Rex pane that is gone asks every session, so the card's `y` leaves it to the
+/// close, which runs off the event loop.
+#[test]
+fn a_card_closes_a_rex_pane_of_a_gone_worktree_without_another_look() {
+    let mut board = marked_board("rex-pane");
+    let rex = |label: &str, session: &str| Dispatch {
+        host: crate::domain::AgentHost::Rex,
+        session: session.into(),
+        ..dispatched(label)
+    };
+    for (id, record) in [
+        (board.ids[0], rex("clean", "session:s/block:b")),
+        (board.ids[1], rex("dirty", "session:s/window:w")),
+    ] {
+        board.domain.record_dispatch(id, record).expect("dispatch");
+    }
+    let mut host = BulkHost {
+        missing: HashSet::from(["/tmp/tsk-bulk-clean".to_string()]),
+        ..host()
+    };
+    let (domain, model) = (&mut board.domain, &mut board.model);
+    let offer = offer_bulk_cleanup_prompt_with_host(domain, model, HostKind::Rex, &mut host);
+    assert_eq!(offer.expect("offer"), BulkCleanupOffer::Prompted);
+    let looked = host.inspections;
+    let confirmed = crate::app::cleanup::confirm_cleanup_with_host(
+        domain,
+        model,
+        true,
+        HostKind::Rex,
+        &mut host,
+    )
+    .expect("confirm")
+    .expect("confirmed");
+    assert_eq!(host.inspections, looked);
+    let [(identifier, record, 1)] = confirmed.workspaces.as_slice() else {
+        panic!("{:?}", confirmed.workspaces);
+    };
+    assert_eq!(
+        (identifier.as_str(), record.session.as_str()),
+        ("T1", "session:s/block:b")
+    );
+    assert!(
+        domain
+            .get(board.ids[0])
+            .unwrap()
+            .dispatch
+            .as_ref()
+            .unwrap()
+            .cleaned
+    );
 }

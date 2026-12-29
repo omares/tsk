@@ -18,6 +18,8 @@ mod replies;
 mod review;
 mod rex;
 #[cfg(unix)]
+mod rex_pane;
+#[cfg(unix)]
 mod runner;
 mod windows;
 mod worker_hub;

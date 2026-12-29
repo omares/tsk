@@ -736,6 +736,25 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   removal-mark files key on it). Every recorded-tab lookup goes through `rex::locate_window`,
   which follows a moved tab by window id; only a readable "no session holds it" reads as gone.
   `REX_BLOCK` wins over `REX_SESSION`, resolved to a session only when a tab opens.
+- A Rex record names a tab (`session:…/window:…`), or one pane of a tab the agent shares
+  (`session:…/block:…`, `rex::Place::Pane`). Of a shared tab only that pane is the agent's, or one
+  labelled for the task that runs in its worktree once the recorded one is not. A neighbour under
+  any other label is never asked what it runs.
+- Labels carry a task number, and two boards may share a tab: beside a recorded pane, one counts or
+  is closed only when it runs in the record's worktree (`rex::runs_where`). On macOS Rex shows only
+  `login` of an agent, so its resume record tells. An agent whose place stays unknown refuses. A
+  reviewer blocks nothing: it stays open, and the result names its pane.
+- A recorded pane is closed with `block.close`, after the task's reviewer panes, and never with the
+  tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
+  a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`). One that has
+  exited runs nowhere, and is closed only while the recorded pane leads to its tab.
+- That look at every session never runs on the event loop: confirming a card asks
+  `inspect_still_missing`, and the close finds out what is open.
+- A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
+  to the agent. It closes one whose agent exited (`Reuse::Replace`), and leaves one that lost its
+  label (`Reuse::Add`). So launchers are named by `launcher_key`, not by the session.
+- An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
+  (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the
   merged state, under the save's lock, never on the copy it was checked with. A status, archive,
   or delete made meanwhile stays.

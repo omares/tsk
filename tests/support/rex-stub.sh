@@ -65,6 +65,11 @@ case "$1 $2" in
         printf '%s' '{"anchor_id":"block:b","block_ids":["block:c"],"split_ids":["split:s"],"revision":2}' ;;
     block.close)
         if [ -e "$dir/close-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
+        if [ -e "$dir/close-moves" ]; then
+            if [ -s "$dir/close-moves" ]; then mv "$dir/close-moves" "$dir/away"; else rm "$dir/close-moves"; fi
+            echo 'Error: block not found (code=not_found)' >&2
+            exit 3
+        fi
         printf '{"block_id":"block:b","revision":3}' ;;
     *) printf '{}' ;;
     esac ;;
@@ -74,6 +79,8 @@ case "$1 $2" in
 'block call')
     case "$7" in
     program_status) serve status ;;
+    program_resume_records)
+        if [ -e "$dir/resume-$6.json" ]; then show "$dir/resume-$6.json"; else printf '{}'; fi ;;
     process)
         if [ -e "$dir/process-moves" ]; then
             rm "$dir/process-moves"

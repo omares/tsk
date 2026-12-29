@@ -12,7 +12,9 @@ use crate::domain::{Dispatch, HumanStatus};
 use crate::git_base::{git_process_output, git_process_output_outliving_tsk};
 use crate::store::{StoreError, TaskStore};
 
-use super::super::{claim, LaunchStage, PaneAgent, RootPaneError};
+use super::super::{
+    claim, naming::agent_prefix_of_branch, rex, LaunchStage, PaneAgent, RootPaneError,
+};
 use super::git::{canonical_cleanup_path, cleanup_query, commit_of, same_path, worktree_status};
 use super::{herdr::command_failure, SystemDispatchHost, REMOVAL_TIMEOUT};
 
@@ -164,7 +166,12 @@ impl SystemDispatchHost {
         if self.kind.agent_host() != Some(record.host) {
             return true;
         }
-        match self.find_agent_impl(&record.session, None) {
+        // Beside a recorded pane there may be other agents: only the task's own counts.
+        let agent = match rex::names_pane(&record.session) {
+            true => agent_prefix_of_branch(&record.branch),
+            false => None,
+        };
+        match self.find_agent_impl(record, agent.as_deref()) {
             Ok(found) => found.agent != PaneAgent::Absent,
             Err(RootPaneError::WorkspaceGone(_)) => false,
             Err(RootPaneError::Failed(_)) => true,

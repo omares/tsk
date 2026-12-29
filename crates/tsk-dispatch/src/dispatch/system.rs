@@ -32,7 +32,7 @@ use super::{
     review::{ReviewLaunchJob, ReviewLaunchRequest, ReviewPane},
     rex, CreatedWorktree, DispatchHost, FoundAgent, HostKind, HostPlatform, MergeRow,
     OpenSessionError, PaneAgent, PaneAnchor, PrLookup, PrProbe, PromptError, PullRequest,
-    RenameError, Reuse, RootPaneError,
+    RenameError, Reuse, RootPaneError, WorkspaceClosed,
 };
 
 /// How long dispatch waits for Herdr to detect the launched agent before leaving it unnamed.
@@ -576,10 +576,10 @@ impl DispatchHost for SystemDispatchHost {
 
     fn find_agent(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
-        self.find_agent_impl(workspace_id, agent)
+        self.find_agent_impl(record, agent)
     }
 
     fn label_pane(&mut self, pane_id: &str, label: &str) -> Result<(), String> {
@@ -588,10 +588,10 @@ impl DispatchHost for SystemDispatchHost {
 
     fn labelled_review_pane(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         label: &str,
     ) -> Result<Option<ReviewPane>, RootPaneError> {
-        self.labelled_review_pane_impl(workspace_id, label)
+        self.labelled_review_pane_impl(record, label)
     }
 
     fn open_review_pane_beside(
@@ -691,8 +691,20 @@ impl DispatchHost for SystemDispatchHost {
         self.wait_before_retry_impl()
     }
 
-    fn close_task_workspace(&mut self, workspace_id: &str, number: u64) -> Result<(), String> {
-        self.close_task_workspace_impl(workspace_id, number)
+    fn close_task_workspace(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<WorkspaceClosed, String> {
+        self.close_task_workspace_impl(record, number)
+    }
+
+    fn close_left_reviewers(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<Option<String>, String> {
+        self.close_left_reviewers_impl(record, number)
     }
 
     fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {

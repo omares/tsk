@@ -157,7 +157,9 @@ const STUB_TAB_CLOSE: &str =
 /// Rex without the method); `session ls` answers from `sessions.json`. A session named in
 /// `away` is one the tab moved out of: its tab and block lists are empty, and any other
 /// call naming it finds nothing. `close-moves` makes the next `session.close_window` find
-/// nothing, as if the tab moved just before; `process-moves` makes the next `process` call
+/// nothing, as if the tab moved just before, and the next `block.close` as well (then it names the
+/// session that is `away` from there on); `resume-<block>.json` answers
+/// `program_resume_records`; `process-moves` makes the next `process` call
 /// find nothing and moves the tab out of `session:stub` (`away`).
 /// Every call is logged to `rex.log`, one per line.
 #[cfg(unix)]
@@ -214,7 +216,7 @@ pub(in crate::dispatch) fn rex_reports(
 
 /// A task in a real repository dispatched into the stub Rex: state, id, the host, its root.
 #[cfg(unix)]
-fn rex_dispatched(name: &str, profiles: &AgentProfiles) -> RexDispatched {
+pub(super) fn rex_dispatched(name: &str, profiles: &AgentProfiles) -> RexDispatched {
     rex_dispatched_from(
         name,
         profiles,
@@ -230,7 +232,7 @@ fn rex_dispatched(name: &str, profiles: &AgentProfiles) -> RexDispatched {
 
 /// A Rex dispatch in a stub: state, id, the host, its root, the project.
 #[cfg(unix)]
-type RexDispatched = (DomainState, Uuid, SystemDispatchHost, PathBuf, PathBuf);
+pub(super) type RexDispatched = (DomainState, Uuid, SystemDispatchHost, PathBuf, PathBuf);
 
 /// [`rex_dispatched`] from the Rex terminal `here`, with `setup` run on the stub's root
 /// before the dispatch.
@@ -925,7 +927,7 @@ fn a_rex_relaunch_adds_an_agent_block_when_its_own_was_closed_and_only_shells_ar
 /// Point the stub's blocks at `entries` (`(block, label, window)`) and its session at
 /// `windows`.
 #[cfg(unix)]
-fn rex_layout(root: &Path, windows: &[&str], entries: &[(&str, &str, &str)]) {
+pub(super) fn rex_layout(root: &Path, windows: &[&str], entries: &[(&str, &str, &str)]) {
     let blocks = entries
         .iter()
         .map(|(id, label, window)| {
@@ -951,7 +953,7 @@ fn rex_layout(root: &Path, windows: &[&str], entries: &[(&str, &str, &str)]) {
 /// What `block`'s `process` answers in the stub: `foreground` as the block's own program, or
 /// nothing (an exited program) when empty.
 #[cfg(unix)]
-fn rex_block_runs(root: &Path, block: &str, foreground: &str) {
+pub(super) fn rex_block_runs(root: &Path, block: &str, foreground: &str) {
     let process = if foreground.is_empty() {
         serde_json::json!({"last_exit": {"code": 0}, "child": null, "foreground": null})
     } else {
@@ -2778,7 +2780,7 @@ fn the_tab_an_interrupted_launch_opened_is_new_and_the_only_one() {
     };
     let opened = |before: &[&str]| {
         let before: Vec<_> = before.iter().map(|tab| tab.to_string()).collect();
-        rex::opened_tab(&stub, "t1-implementer", &worktree, &before)
+        rex::opened_place(&stub, "t1-implementer", &worktree, &before, false)
     };
     // What runs in each block, and where.
     let runs = |block: &str, process: serde_json::Value| {

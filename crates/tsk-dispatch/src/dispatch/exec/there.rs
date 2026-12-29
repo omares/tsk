@@ -367,6 +367,7 @@ fn request_note(
         launcher: String::new(),
         naming: None,
         tabs_before: None,
+        shares_tab: false,
         undo: None,
     }
 }

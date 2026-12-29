@@ -144,8 +144,8 @@ pub fn poll_cleanup_runs(
                                 worktree_gone,
                                 workspace: match (&result.workspace, &result.workspace_warning) {
                                     _ if !worktree_gone => None,
-                                    (dispatch::WorkspaceCleanup::Removed, _) => Some(Ok(())),
                                     (_, Some(why)) => Some(Err(why.clone())),
+                                    (dispatch::WorkspaceCleanup::Removed, _) => Some(Ok(())),
                                     _ => None,
                                 },
                                 warning: result.warning.clone(),

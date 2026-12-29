@@ -11,7 +11,9 @@ use crate::agents::{find_unix_program, DiffSettings, RenderContext, RenderedLaun
 use crate::domain::{AgentHost, Dispatch, Task};
 
 use super::{
-    launcher::{launcher_command, own_launcher, powershell_launch_line, sh_launch_line},
+    launcher::{
+        launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
+    },
     naming::{agent_name, rendered_artifacts, rendered_steps},
     reply::sits_where_dispatched,
     rex, DispatchHost, HostKind, HostPlatform, PaneAgent,
@@ -242,7 +244,7 @@ fn agent_pane(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<Str
         return None;
     }
     let expected = agent_name(request.number, assignee);
-    let found = host.find_agent(&record.session, Some(&expected)).ok()?;
+    let found = host.find_agent(record, Some(&expected)).ok()?;
     let herdr = record.host == AgentHost::Herdr;
     let is_it = match &found.agent {
         PaneAgent::Present { name: Some(name) } => *name == expected,
@@ -267,7 +269,7 @@ pub fn open_diff_with_host(
         return Err(DiffError::NoHost);
     }
     let prepared = prepare_diff(request, host)?;
-    let key = own_launcher(&request.record().session);
+    let key = own_launcher(&launcher_key(request.record()));
     let label = format!("diff-t{}", request.number);
     if let Err(error) = open_pane(&prepared, &key, &label, host) {
         host.remove_launcher(&key);
@@ -374,7 +376,7 @@ pub fn run_diff_here(
     host: &mut impl DispatchHost,
 ) -> Result<(), DiffError> {
     let name = &prepared.argv[0];
-    let key = own_launcher(&request.record().session);
+    let key = own_launcher(&launcher_key(request.record()));
     let mut command = match host.platform() {
         HostPlatform::Unix => {
             let mut command = Command::new(name);

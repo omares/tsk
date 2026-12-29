@@ -14,7 +14,7 @@ use super::super::{
     reply::deliver_here,
     CleanupError, CleanupPlanRow, CleanupPreview, CleanupResult, Delivery, DispatchError,
     DispatchHost, FoundAgent, HostKind, Launched, LeftBehind, MergeError, MergeOutcome, MergeRow,
-    RootPaneError,
+    RootPaneError, WorkspaceClosed,
 };
 use super::{AgentMessage, ClaimedLaunch, EnvironmentExecutor, FoundLaunch, LaunchQuery};
 
@@ -146,7 +146,7 @@ impl<H: DispatchHost> EnvironmentExecutor for LocalExecutor<'_, H> {
         record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
-        self.host.find_agent(&record.session, agent)
+        self.host.find_agent(record, agent)
     }
 
     fn deliver(&mut self, message: &AgentMessage) -> Delivery {
@@ -245,8 +245,12 @@ impl<H: DispatchHost> EnvironmentExecutor for LocalExecutor<'_, H> {
         clean_here(plan, self.kind, self.host)
     }
 
-    fn close_workspace(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
-        self.host.close_task_workspace(&record.session, number)
+    fn close_workspace(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<WorkspaceClosed, String> {
+        self.host.close_task_workspace(record, number)
     }
 
     fn probe_pr(&mut self, project: &Path, record: &Dispatch) -> PrProbeResult {
