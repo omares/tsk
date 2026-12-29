@@ -40,6 +40,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - A runner asks at its own terminal before each launch, message, cleanup, and merge, unless you turn that off.
 - `tsk list` and the task page say which tasks need your approval.
 - `checkout = "branch"` in `config.toml` lets agents work on a branch in the project folder instead of a worktree, one task at a time ([worktree or branch](https://gettsk.sh/docs/dispatch/#worktree-or-branch)).
+- `checkout` in an agent profile (`[agent.<name>]`) decides where that agent works, over the project's and `[dispatch]`'s ([setting](https://gettsk.sh/docs/storage/#checkout)).
 - `!branch` or `!worktree`, in a task's notes or on the quick-add line, or as a flag of `tsk add` and `tsk edit`, decides for one task.
 - `pull_request = "off"` in `[dispatch]` or a project's settings: the default prompt asks agents for commits only, with no push or pull request ([setting](https://gettsk.sh/docs/storage/#pull-requests)).
 - `tsk help add` shows the shape of a JSON plan.

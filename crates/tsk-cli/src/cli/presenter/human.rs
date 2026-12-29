@@ -367,10 +367,10 @@ pub fn prompt_preview(preview: PromptPreview) -> CliOutput {
         terminal_text(&preview.env_names.join(", ")),
     );
     if let Some(worktree) = &preview.worktree {
-        let source = if preview.in_place {
-            " (the project folder; a line !worktree in the notes asks for a worktree)"
-        } else if !preview.predicted {
+        let source = if !preview.predicted {
             ""
+        } else if preview.in_place {
+            " (the project folder; a line !worktree in the notes asks for a worktree)"
         } else {
             match preview.worktree_source {
                 WorktreeSource::Project => " (from [project] worktrees)",
