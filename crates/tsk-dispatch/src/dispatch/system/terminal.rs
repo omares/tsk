@@ -236,7 +236,7 @@ impl SystemDispatchHost {
             // Only a launch this host started and could not record is taken back here; cleanup
             // of a recorded Rex dispatch removes the worktree with git
             // ([`clean_planned_with_host`]). Either has closed the agent's tab or pane by then
-            // ([`Self::close_workspace_impl`]).
+            // ([`Self::close_launched_impl`]).
             let (project, worktree) = self
                 .rex_pending
                 .get(workspace_id)
@@ -564,7 +564,8 @@ impl SystemDispatchHost {
     ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
             let worktree = Path::new(&record.worktree);
-            return rex::close_task_workspace(&self.rex, &record.session, number, worktree);
+            let here = &self.rex_here;
+            return rex::close_task_workspace(&self.rex, here, &record.session, number, worktree);
         }
         self.close_workspace_impl(&record.session)
     }
@@ -581,12 +582,25 @@ impl SystemDispatchHost {
         }
     }
 
+    pub(super) fn close_launched_impl(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<(), String> {
+        if self.rex() {
+            let worktree = Path::new(&record.worktree);
+            let here = &self.rex_here;
+            return rex::close_launched(&self.rex, here, &record.session, number, worktree);
+        }
+        self.close_workspace_impl(&record.session).map(|_| ())
+    }
+
     pub(super) fn close_workspace_impl(
         &mut self,
         workspace_id: &str,
     ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
-            return rex::close_workspace(&self.rex, workspace_id);
+            return Err("a Rex tab or pane is closed for its task only".into());
         }
         let output = crate::process::output(
             Command::new(&self.herdr).args(["workspace", "close", workspace_id]),

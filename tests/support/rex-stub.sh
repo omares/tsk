@@ -61,6 +61,14 @@ case "$1 $2" in
         fi ;;
     session.new_split)
         if [ -e "$dir/split-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
+        for turn in 1 2 3 4; do
+            [ -e "$dir/split-$turn" ] || continue
+            block="$(show "$dir/split-$turn")"
+            rm "$dir/split-$turn"
+            if [ -z "$block" ]; then echo 'Error: server busy' >&2; exit 1; fi
+            printf '{"block_ids":["%s"],"revision":2}' "$block"
+            exit 0
+        done
         if [ -e "$dir/split-unreadable" ]; then printf 'not json'; exit 0; fi
         printf '%s' '{"anchor_id":"block:b","block_ids":["block:c"],"split_ids":["split:s"],"revision":2}' ;;
     session.new_layer)
@@ -70,8 +78,6 @@ case "$1 $2" in
     session.set_layer_state)
         if [ -e "$dir/layer-stays" ]; then echo 'Error: server busy' >&2; exit 1; fi
         printf '{"revision":3}' ;;
-    session.view)
-        if [ -e "$dir/view.json" ]; then show "$dir/view.json"; else printf '{}'; fi ;;
     block.close)
         if [ -e "$dir/close-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
         if [ -e "$dir/close-moves" ]; then

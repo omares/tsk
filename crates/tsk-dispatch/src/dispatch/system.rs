@@ -718,6 +718,10 @@ impl DispatchHost for SystemDispatchHost {
         self.close_left_reviewers_impl(record, number)
     }
 
+    fn close_launched(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
+        self.close_launched_impl(record, number)
+    }
+
     fn close_workspace(&mut self, workspace_id: &str) -> Result<WorkspaceClosed, String> {
         self.close_workspace_impl(workspace_id)
     }

@@ -109,6 +109,7 @@ fn an_unrecorded_rex_launch_closes_its_tab_and_takes_worktree_and_branch_back() 
     // The record save fails after the tab opened: the launch is taken back.
     let error = unrecorded(
         &mut host,
+        result.number,
         &launch_of(&result),
         DispatchError::Store("disk full".into()),
     );
@@ -1342,7 +1343,8 @@ fn a_rex_launch_taken_back_closes_its_tab_where_it_moved() {
     assert_eq!(tab.as_str(), STUB_TAB);
     rex_move_tab(&root);
     fs::write(root.join("rex.log"), "").expect("log");
-    assert_eq!(host.close_workspace(&tab), Ok(WorkspaceClosed::whole()));
+    let closed = rex::close_launched(&stub, &rex::RexHere::default(), &tab, 1, &created.path);
+    assert_eq!(closed, Ok(()));
     host.remove_host_worktree(&tab).expect("taken back");
     let log = rex_log(&root);
     assert!(
@@ -1739,11 +1741,13 @@ fn a_new_rex_tab_never_opens_beside_the_recorded_tab_while_it_holds_a_block() {
         session: Some("session:here".into()),
     };
     // Open in its own session, with the agent's block: refused.
-    let error = rex::tab_session(&rex, Some(STUB_TAB), &here).expect_err("refused");
+    let error = rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root))
+        .expect_err("refused");
     assert!(error.contains("still open in session:stub"), "{error}");
     // Moved to another session: refused there too.
     rex_move_tab(&root);
-    let error = rex::tab_session(&rex, Some(STUB_TAB), &here).expect_err("refused");
+    let error = rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root))
+        .expect_err("refused");
     assert!(error.contains("still open in session:there"), "{error}");
     // Closed, its session open: the new tab opens in the recorded session.
     fs::remove_file(root.join("away")).expect("rm");
@@ -1754,7 +1758,7 @@ fn a_new_rex_tab_never_opens_beside_the_recorded_tab_while_it_holds_a_block() {
         &[("block:dev", "dev", "window:mine")],
     );
     assert_eq!(
-        rex::tab_session(&rex, Some(STUB_TAB), &here).as_deref(),
+        rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root)).as_deref(),
         Ok("session:stub")
     );
     fs::remove_dir_all(root).expect("cleanup");

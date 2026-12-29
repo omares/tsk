@@ -65,7 +65,9 @@ pub fn run_with_host_base(
     let eligible = check_with_host(state, id, profiles, again, host_kind, host)?;
     let launched = launch_with_host(&eligible, base_override, host)?;
     let launch = launched.clone();
-    commit_launch(state, eligible, launched).map_err(|error| unrecorded(host, &launch, error))
+    let number = eligible.number;
+    commit_launch(state, eligible, launched)
+        .map_err(|error| unrecorded(host, number, &launch, error))
 }
 
 /// The next step after a restore refused a launch's record: the launch was taken back.
@@ -78,10 +80,11 @@ pub(super) const RESTORED_LAUNCH_KEPT: &str = "check or stop it before running a
 /// free again either way.
 pub fn unrecorded(
     host: &mut impl DispatchHost,
+    number: u64,
     launch: &Launched,
     error: DispatchError,
 ) -> DispatchError {
-    let (note, _, _) = take_back(host, &launch.record, &launch.undo);
+    let (note, _, _) = take_back(host, number, &launch.record, &launch.undo);
     launch.claim.clear();
     error.noting(&note)
 }
@@ -91,10 +94,11 @@ pub fn unrecorded(
 /// keeps the launch's note, so the next dispatch picks it up ([`leave_for_next`]).
 pub fn unrecorded_save(
     host: &mut impl DispatchHost,
+    number: u64,
     launch: &Launched,
     error: &crate::store::StoreError,
 ) -> DispatchError {
-    let (note, undone, left) = take_back(host, &launch.record, &launch.undo);
+    let (note, undone, left) = take_back(host, number, &launch.record, &launch.undo);
     // Without the note, the next launch asks the host whether the agent's workspace is there.
     let _ = leave_for_next(&launch.claim, &launch.undo, left.as_ref(), true);
     let note = match (error, undone) {
@@ -109,10 +113,11 @@ pub fn unrecorded_save(
 /// what it had to leave.
 fn take_back(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> (String, bool, Option<LeftBehind>) {
-    let left = undo_launch(host, record, undo);
+    let left = undo_launch(host, number, record, undo);
     let (note, undone) = match &left {
         // Typed into the recorded workspace's pane: the agent runs there.
         None if undo.created == Created::Nothing => ("the agent may still run".into(), false),
@@ -228,18 +233,19 @@ pub struct LeftBehind {
     pub workspace_open: bool,
 }
 
-/// Take back what a launch created after it failed, or after its record could not be saved:
+/// Take back what a launch of task `number` created after it failed, or after its record could not be saved:
 /// the workspace, the worktree unless it holds changes, and a branch made for the launch
 /// while its tip is still where it started. A worktree that stays still loses its workspace,
 /// which stops the agent: with no record, a retry would start a second one beside it.
 /// Returns what stayed, or `None` when nothing did.
 pub fn undo_launch(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> Option<LeftBehind> {
     let Created::There { env, query } = &undo.created else {
-        return undo_here(host, record, undo);
+        return undo_here(host, number, record, undo);
     };
     let undone = host.router().remote(env).undo_launch(query);
     undone.unwrap_or_else(|error| {
@@ -254,30 +260,23 @@ pub fn undo_launch(
 /// [`undo_launch`] for what this machine made.
 pub(super) fn undo_here(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> Option<LeftBehind> {
     let workspace = &record.session;
     let noun = AgentHost::noun_of(workspace);
     let worktree = Path::new(&record.worktree);
-    // Another task's pane in the tab, which is not this launch's to close.
-    let beside = |what: String| LeftBehind {
-        what,
-        worktree: false,
-        workspace_open: false,
-    };
     let branch_from = match &undo.created {
         // What another machine made is not this one's to touch.
         Created::Nothing | Created::There { .. } => return None,
         Created::Workspace => {
-            return match host.close_workspace(workspace) {
-                Ok(closed) => closed.left.map(beside),
-                Err(error) => Some(LeftBehind {
-                    what: format!("{noun} {workspace} ({error})"),
-                    worktree: false,
-                    workspace_open: true,
-                }),
-            };
+            let closed = host.close_launched(record, number);
+            return closed.err().map(|error| LeftBehind {
+                what: format!("{noun} {workspace} ({error})"),
+                worktree: false,
+                workspace_open: true,
+            });
         }
         Created::Branch {
             branch_from,
@@ -291,15 +290,13 @@ pub(super) fn undo_here(
                 worktree: true,
                 workspace_open,
             };
-            let closed = match host.close_workspace(workspace) {
-                Ok(closed) => closed.left.map(beside),
-                Err(error) => return Some(left(format!("{noun} {workspace}: {error}"), true)),
-            };
-            let rest = match host.leave_branch(&undo.project, &record.branch, previous) {
+            if let Err(error) = host.close_launched(record, number) {
+                return Some(left(format!("{noun} {workspace}: {error}"), true));
+            }
+            return match host.leave_branch(&undo.project, &record.branch, previous) {
                 Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
                 Err(error) => Some(left(error, false)),
             };
-            return left_both(closed, rest);
         }
         Created::Worktree { branch_from } => branch_from,
     };
@@ -323,11 +320,11 @@ pub(super) fn undo_here(
     // Closing first ends the agent, so nothing holds the checkout git removes, or writes there. Herdr
     // removes the worktree by its open workspace.
     let closes_first = windows || host.launches_as_command();
-    let stays = match closes_first.then(|| host.close_workspace(workspace)) {
-        Some(Ok(closed)) => closed.left.map(beside),
-        Some(Err(error)) => return Some(both(error)),
-        None => None,
-    };
+    if closes_first {
+        if let Err(error) = host.close_launched(record, number) {
+            return Some(both(error));
+        }
+    }
     let removed = if windows {
         let preview = CleanupPreview {
             number: 0,
@@ -349,28 +346,15 @@ pub(super) fn undo_here(
             if closes_first {
                 return checkout(reason);
             }
-            match host.close_workspace(workspace) {
-                Ok(_) => checkout(reason),
+            match host.close_launched(record, number) {
+                Ok(()) => checkout(reason),
                 Err(error) => both(format!("{reason}; {error}")),
             }
         })
     };
-    let rest = match removed {
+    match removed {
         Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
         Err(left) => Some(left),
-    };
-    left_both(stays, rest)
-}
-
-/// Both of what an undone launch had to leave, as one.
-fn left_both(first: Option<LeftBehind>, second: Option<LeftBehind>) -> Option<LeftBehind> {
-    match (first, second) {
-        (Some(first), Some(second)) => Some(LeftBehind {
-            what: format!("{}; {}", first.what, second.what),
-            worktree: first.worktree || second.worktree,
-            workspace_open: first.workspace_open || second.workspace_open,
-        }),
-        (first, second) => first.or(second),
     }
 }
 
@@ -931,7 +915,7 @@ pub(super) fn launch_here(
         }
         Err(LaunchFailure { error, started }) => {
             // Nothing records this launch: take back what it created, or `tsk clean` never could.
-            let left = undo_launch(host, &record, &undo);
+            let left = undo_launch(host, number, &record, &undo);
             let may_run = started == Started::Unknown;
             if let (Some(previous), false) = (&switched_from, may_run) {
                 let _ = host.leave_branch(project, &record.branch, previous);

@@ -2051,7 +2051,7 @@ fn a_launch_that_the_board_could_not_save_is_found_by_the_next() {
     let launch = launch_with_host(&job.expect("ready"), None, &mut board).expect("launched");
     let record = launch.record.clone();
     let full = crate::store::StoreError::Restored;
-    let said = crate::dispatch::unrecorded_save(&mut board, &launch, &full).to_string();
+    let said = crate::dispatch::unrecorded_save(&mut board, 1, &launch, &full).to_string();
     assert!(
         said.contains("the agent launched in workspace w1"),
         "{said}"

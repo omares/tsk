@@ -166,37 +166,27 @@ fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
     let temp = TempDir::new();
     rex_stub(&temp.0, "t1-builder");
     let mut host = temp.host("session:stub");
-    let layers = |state: &str| {
-        let view = format!(
-            r#"{{"windows":[{{"layers":[
-                {{"layer_id":"layer:t","blocks":[{{"block_id":"block:x"}}]}},
-                {{"layer_id":"layer:o","state":"minimized","blocks":[{{"block_id":"block:o"}}]}},
-                {{"layer_id":"layer:f"{state},"blocks":[{{"block_id":"block:b"}}]}}]}}]}}"#
+    let layers = |tiled: &str, state: &str| {
+        let windows = format!(
+            r#"{{"windows":[{{"window_id":"window:w","layers":[
+                {{"layer_id":"layer:t","kind":"tiled","blocks":[{tiled}]}},
+                {{"layer_id":"layer:o","kind":"floating","state":"minimized","blocks":[{{"block_id":"block:o"}}]}},
+                {{"layer_id":"layer:f","kind":"floating"{state},"blocks":[{{"block_id":"block:b"}}]}}]}}]}}"#
         );
-        fs::write(temp.0.join("view.json"), view).expect("view");
+        fs::write(temp.0.join("windows.json"), windows).expect("windows");
     };
-    let blocks = |layer: &str| {
-        let block = |id: &str, label: &str, layer: &str| {
-            format!(
-                r#"{{"block_id":"{id}","label":"{label}","window_id":"window:w","layer_id":"{layer}"}}"#
-            )
-        };
-        let (board, agent) = (
-            block("block:x", "tsk", "layer:t"),
-            block("block:b", "t1-builder", layer),
-        );
-        let listed = format!(r#"{{"blocks":[{board},{agent}]}}"#);
-        fs::write(temp.0.join("blocks.json"), listed).expect("blocks");
-    };
-    blocks("layer:t");
-    focus_agent_with_host(&request(), &mut host).expect("focused");
-    assert!(temp.calls("session.view").is_empty(), "nothing floats");
-    blocks("layer:f");
-    layers("");
+    let beside = r#"{"block_id":"block:x"}"#;
+    layers(beside, "");
     focus_agent_with_host(&request(), &mut host).expect("focused");
     assert!(temp.calls("set_layer_state").is_empty(), "it is in sight");
 
-    layers(r#","state":"minimized""#);
+    // The agent's may be the only pane left in the tab, which has nothing tiled then.
+    let minimized = r#","state":"minimized""#;
+    layers("", minimized);
+    focus_agent_with_host(&request(), &mut host).expect("focused");
+    assert_eq!(temp.calls("set_layer_state").len(), 1);
+
+    layers(beside, minimized);
     let focus = focus_agent_with_host(&request(), &mut host).expect("focused");
     assert_eq!(focus, PaneFocus::Shown);
     let calls = temp.calls("api call session.");
@@ -220,8 +210,8 @@ fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
     assert_eq!(focus, PaneFocus::Shown);
     let asked = temp.calls("api call session.");
     assert!(asked.last().expect("asked").contains("focus_block"));
-    // The view, the layer, and the focus.
-    assert_eq!(calls(), [before[0] + 3, before[1] + 1], "{asked:?}");
+    // The layer and the focus.
+    assert_eq!(calls(), [before[0] + 2, before[1] + 1], "{asked:?}");
 }
 
 #[test]
@@ -234,9 +224,9 @@ fn a_minimized_agent_is_brought_back_in_the_session_its_tab_moved_to() {
         {"block_id":"block:x","label":"tsk","window_id":"window:w","layer_id":"layer:t"},
         {"block_id":"block:b","label":"t1-builder","window_id":"window:w","layer_id":"layer:f"}]}"#;
     fs::write(temp.0.join("blocks.json"), blocks).expect("blocks");
-    let view = r#"{"windows":[{"layers":[
-        {"layer_id":"layer:f","state":"minimized","blocks":[{"block_id":"block:b"}]}]}]}"#;
-    fs::write(temp.0.join("view.json"), view).expect("view");
+    let windows = r#"{"windows":[{"window_id":"window:w","layers":[
+        {"layer_id":"layer:f","kind":"floating","state":"minimized","blocks":[{"block_id":"block:b"}]}]}]}"#;
+    fs::write(temp.0.join("windows.json"), windows).expect("windows");
     let here = rex::RexHere {
         block: Some("block:b".into()),
         session: None,

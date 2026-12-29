@@ -654,8 +654,13 @@ pub trait DispatchHost {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
-    /// Close the workspace that a launch opened, to take the launch back. In Rex another task's agent
-    /// may have opened in the same tab since: that one stays, and is named.
+    /// Close what the launch of task `number` opened, to take the launch back. In Rex another task's
+    /// agent may have opened in the same tab since: that one stays. Fails when the launch's own may
+    /// still be open.
+    fn close_launched(&mut self, record: &Dispatch, _number: u64) -> Result<(), String> {
+        self.close_workspace(&record.session).map(|_| ())
+    }
+    /// Close a whole workspace of a host where only one agent is in it.
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<WorkspaceClosed, String> {
         Err("workspace close is not supported by this host".into())
     }

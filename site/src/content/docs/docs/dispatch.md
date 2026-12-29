@@ -146,7 +146,7 @@ An agent in a pane shares its tab with you:
 - Going to the agent with [`ctrl+g`](/docs/task-page/#go-to-the-agent) brings a minimized pane back.
 - If Rex cannot minimize the pane, the agent runs in the open floating pane and the status row says so.
 
-An agent that dispatches another task from its own tab can share that tab too. While the tab holds another task's agent or reviewer, cleanup closes only the finished task's panes. The tab stays, and the result names what it holds.
+An agent's own tab can be shared too: the agent may dispatch another task from it, or you may open the board there. While the tab holds another task's agent or reviewer, or the pane tsk runs in, cleanup closes only the finished task's panes. The tab stays, and the result names what it holds.
 
 ### Names
 

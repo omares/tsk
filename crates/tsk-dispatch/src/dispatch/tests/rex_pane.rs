@@ -437,7 +437,14 @@ fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     fs::write(shared.root.join("close-moves"), "session:stub").expect("marker");
     shared.clear_log();
     shared.resolves("session:there");
-    rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
+    rex::close_launched(
+        &shared.root.join("rex"),
+        &rex::RexHere::default(),
+        PANE,
+        1,
+        &shared.worktree(),
+    )
+    .expect("closed");
     assert_eq!(shared.closed(), ["block:b", "block:b"]);
     let log = rex_log(&shared.root);
     let sessions: Vec<_> = log
@@ -451,7 +458,14 @@ fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     let shared = Shared::new("pane-closed");
     shared.holds(&[]);
     shared.clear_log();
-    rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
+    rex::close_launched(
+        &shared.root.join("rex"),
+        &rex::RexHere::default(),
+        PANE,
+        1,
+        &shared.worktree(),
+    )
+    .expect("closed");
     assert!(shared.closed().is_empty());
 }
 
@@ -462,7 +476,13 @@ fn the_agents_new_pane_beside_a_recorded_one_is_closed_with_it() {
     let close = || {
         shared.clear_log();
         let program = shared.root.join("rex");
-        rex::close_task_workspace(&program, PANE, 1, &shared.worktree())
+        rex::close_task_workspace(
+            &program,
+            &rex::RexHere::default(),
+            PANE,
+            1,
+            &shared.worktree(),
+        )
     };
     shared.works_in("block:c", &shared.worktree());
     close().expect("closed");
@@ -592,7 +612,14 @@ fn a_new_tab_opens_near_a_recorded_pane_only_once_that_is_gone() {
         block: None,
         session: Some("session:here".into()),
     };
-    let near = || rex::tab_session(&shared.root.join("rex"), Some(PANE), &here);
+    let near = || {
+        rex::tab_session(
+            &shared.root.join("rex"),
+            Some(PANE),
+            &here,
+            (AGENT, &shared.root),
+        )
+    };
     let refused = near().expect_err("open");
     assert!(
         refused.contains("rex pane session:stub/block:b is still open"),
@@ -736,10 +763,18 @@ fn own_tab(name: &str) -> Shared {
 }
 
 impl Shared {
-    /// The tab `window:w` carries `label`.
-    fn tab_labelled(&self, label: &str) {
-        let windows = serde_json::json!({"windows": [{"window_id": "window:w", "label": label}]});
-        fs::write(self.root.join("windows.json"), windows.to_string()).expect("windows");
+    /// tsk runs in `block` of the shared tab, and places agents by `placement`.
+    fn tsk_in(&mut self, block: &str, placement: &str) {
+        self.profiles = placing(placement);
+        // Rex is asked session by session, so each block is found where it is.
+        fs::write(self.root.join("resolve-missing"), "").expect("flag");
+        self.host = SystemDispatchHost::in_state_dir(self.root.join("state"))
+            .on(HostKind::Rex)
+            .with_rex(self.root.join("rex"))
+            .in_rex(rex::RexHere {
+                block: Some(block.into()),
+                session: None,
+            });
     }
 
     /// Take the launch on record back, as when its record could not be saved.
@@ -748,7 +783,7 @@ impl Shared {
         let worktree = self.worktree();
         self.host.adopt_launch(&record.session, &project, &worktree);
         self.clear_log();
-        undo_launch(&mut self.host, &record, &worktree_undo(project))
+        undo_launch(&mut self.host, 1, &record, &worktree_undo(project))
     }
 }
 
@@ -820,19 +855,124 @@ fn a_shared_own_tab_closes_nothing_that_may_be_someone_elses() {
 #[test]
 fn a_launch_taken_back_leaves_another_tasks_agent_in_its_tab() {
     let mut shared = own_tab("tab-shared-undo");
-    shared.tab_labelled(AGENT);
-    let left = shared.undo().expect("said");
+    assert_eq!(shared.undo(), None, "a neighbour is nothing it left behind");
     assert_eq!(shared.closed(), ["block:b"]);
-    assert!(!left.worktree && !left.workspace_open, "{left:?}");
-    assert!(left.what.contains("holds t9-implementer"), "{left:?}");
     assert!(!shared.worktree().exists());
 
-    // Nothing says whose tab it is.
-    let mut shared = own_tab("tab-shared-undo-unsure");
-    let left = shared.undo().expect("left");
+    // The launch's pane is in the tab under another label, or under none that is known.
+    for label in ["notes", "t9-reviewer"] {
+        let mut shared = own_tab("tab-shared-undo-unsure");
+        shared.holds(&[("block:b", label)]);
+        shared.works_in("block:b", &shared.root);
+        let left = shared.undo().expect("left");
+        assert!(shared.closed().is_empty());
+        assert!(left.worktree && left.workspace_open, "{left:?}");
+        assert!(left.what.contains("cannot tell which pane"), "{left:?}");
+        assert!(shared.worktree().exists());
+    }
+}
+
+#[test]
+fn a_launch_undone_beside_a_neighbour_says_that_it_was_undone() {
+    let mut shared = own_tab("tab-shared-undone");
+    let (project, record) = (shared.root.join("repo"), shared.record());
+    shared
+        .host
+        .adopt_launch(&record.session, &project, &shared.worktree());
+    let launched = Launched {
+        record,
+        naming: None,
+        warning: None,
+        undo: worktree_undo(project),
+        claim: LaunchClaim::default(),
+    };
+    let restored = crate::store::StoreError::Restored;
+    let error = unrecorded_save(&mut shared.host, 1, &launched, &restored).to_string();
+    assert!(error.contains("launch undone"), "{error}");
+    assert!(!error.contains("left behind"), "{error}");
+    let kept = super::super::launch::RESTORED_LAUNCH_KEPT;
+    assert!(!error.contains(kept), "{error}");
+}
+
+/// A cleanup leaves the tab to the other task's agent, and the task is dispatched again.
+#[test]
+fn a_cleaned_task_is_dispatched_again_while_its_old_tab_is_still_open() {
+    for (placement, opened) in [("tab", TAB), ("split", SPLIT), ("minimized", SPLIT)] {
+        let mut shared = own_tab("tab-shared-again");
+        shared.tsk_in("block:board", placement);
+        shared.clean().expect("clean");
+        assert_eq!(shared.closed(), ["block:b"]);
+
+        // Its agent runs on after all, or may.
+        for label in [AGENT, "notes"] {
+            shared.holds(&[("block:b", label)]);
+            shared.works_unseen("block:b", None);
+            let error = shared.relaunch().expect_err("unsure").to_string();
+            assert!(error.contains("rex "), "{error}");
+            assert!(!rex_log(&shared.root).contains("session.new_"), "{error}");
+        }
+
+        shared.holds(&[]);
+        let result = shared.relaunch().expect("relaunch");
+        assert_eq!(result.record.session, opened, "{placement}");
+        assert!(!result.record.cleaned);
+    }
+}
+
+/// The board was opened in the tab of an agent that is cleaned up from there.
+#[test]
+fn cleaning_from_the_agents_own_tab_never_closes_the_pane_tsk_runs_in() {
+    let mut shared = own_tab("tab-own-board");
+    let worktree = shared.worktree();
+    let panes = [
+        ("block:me", "shell", "window:w"),
+        ("block:b", AGENT, "window:w"),
+    ];
+    rex_layout(&shared.root, &["window:w"], &panes);
+    shared.works_in("block:me", &worktree);
+    shared.tsk_in("block:me", "tab");
+    let result = shared.clean().expect("clean");
+    assert_eq!(shared.closed(), ["block:b"]);
+    let warning = result.workspace_warning.expect("said");
+    assert!(
+        warning.contains("it holds the pane tsk runs in"),
+        "{warning}"
+    );
+
+    // Only that one is left, whatever tsk was started in.
+    let mut shared = own_tab("tab-own-board-left");
+    rex_layout(&shared.root, &["window:w"], &panes[..1]);
+    shared.works_in("block:me", &shared.worktree());
+    shared.tsk_in("block:me", "tab");
+    shared.clean().expect("clean");
     assert!(shared.closed().is_empty());
-    assert!(left.worktree && left.workspace_open, "{left:?}");
-    assert!(shared.worktree().exists());
+
+    // An agent that cleans up its own task takes its tab along.
+    let mut shared = own_tab("tab-own-agent");
+    rex_layout(&shared.root, &["window:w"], &panes);
+    shared.tsk_in("block:b", "tab");
+    shared.clean().expect("clean");
+    assert!(rex_log(&shared.root).contains("session.close_window"));
+}
+
+#[test]
+fn a_tab_that_holds_no_other_task_closes_whole() {
+    let mut shared = own_tab("tab-whole");
+    let panes = [
+        ("block:b", AGENT, "window:w"),
+        ("block:r1", "review-t1-strict", "window:w"),
+        ("block:r2", "review-t1-pi", "window:w"),
+        ("block:d", "diff-t1", "window:w"),
+        ("block:x", "notes", "window:w"),
+    ];
+    rex_layout(&shared.root, &["window:w"], &panes);
+    shared.runs("block:x", "vim");
+    let result = shared.clean().expect("clean");
+    let log = rex_log(&shared.root);
+    assert_eq!(log.matches("session.close_window").count(), 1, "{log}");
+    assert!(!log.contains("block.close"), "{log}");
+    assert_eq!(result.workspace, WorkspaceCleanup::Removed);
+    assert_eq!(result.workspace_warning, None);
 }
 
 #[test]
@@ -909,7 +1049,7 @@ fn a_split_or_minimized_agent_is_closed_and_taken_back_as_its_pane_alone() {
             fs::write(root.join("rex.log"), "").expect("log");
             if undone {
                 let undo = worktree_undo(project);
-                assert_eq!(undo_launch(&mut host, &record, &undo), None);
+                assert_eq!(undo_launch(&mut host, 1, &record, &undo), None);
             } else {
                 clean_with_host(&mut state, id, HostKind::Rex, &mut host).expect("clean");
             }
@@ -958,36 +1098,72 @@ fn board_beside(
 const BOARD: (&str, &str, &str) = ("block:me", "tsk board", "window:mine");
 const OPENED: (&str, &str, &str) = ("block:c", AGENT, "window:mine");
 
-/// Tasks dispatched as one marked set, by a profile that splits.
+/// Dispatch `ids` as one marked set, by a profile that splits: how many launched, and what each
+/// split opened beside.
+fn split_set(
+    state: &DomainState,
+    ids: &[Uuid],
+    host: &mut SystemDispatchHost,
+    root: &Path,
+) -> (usize, Vec<String>) {
+    fs::write(root.join("rex.log"), "").expect("log");
+    let profiles = placing("split");
+    let jobs: Vec<_> = ids
+        .iter()
+        .map(|id| check_task(state, *id, &profiles, HostKind::Rex).expect("eligible"))
+        .collect();
+    let batch = host.begin_launches(jobs);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !batch.all_landed() {
+        assert!(std::time::Instant::now() < deadline, "never landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut launched = 0;
+    for (_, outcome) in batch.take_landed() {
+        if let Ok(outcome) = outcome {
+            outcome.claim.clear();
+            launched += 1;
+        }
+    }
+    let anchor = |(_, request): (String, serde_json::Value)| {
+        request["anchor_id"].as_str().expect("anchor").to_string()
+    };
+    (launched, asked(root).into_iter().map(anchor).collect())
+}
+
 #[test]
 fn each_split_of_a_marked_set_opens_beside_the_one_before() {
-    let (state, ids, mut host, root) = board_beside("place-set", &["one", "two"]);
-    rex_layout(&root, &["window:mine"], &[BOARD, OPENED]);
-    let anchors = |host: &mut SystemDispatchHost| -> Vec<String> {
-        fs::write(root.join("rex.log"), "").expect("log");
-        let profiles = placing("split");
-        let jobs: Vec<_> = ids
-            .iter()
-            .map(|id| check_task(&state, *id, &profiles, HostKind::Rex).expect("eligible"))
-            .collect();
-        let batch = host.begin_launches(jobs);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !batch.all_landed() {
-            assert!(std::time::Instant::now() < deadline, "never landed");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    let (state, ids, mut host, root) = board_beside("place-set", &["one", "two", "three"]);
+    let panes = ["block:s1", "block:s2", "block:s3"].map(|id| (id, AGENT, "window:mine"));
+    let answers = |answers: [&str; 3]| {
+        for (turn, block) in answers.iter().enumerate() {
+            fs::write(root.join(format!("split-{}", turn + 1)), block).expect("answer");
         }
-        for (_, outcome) in batch.take_landed() {
-            outcome.expect("launched").claim.clear();
-        }
-        let anchor = |(_, request): (String, serde_json::Value)| {
-            request["anchor_id"].as_str().expect("anchor").to_string()
-        };
-        asked(&root).into_iter().map(anchor).collect()
     };
-    assert_eq!(anchors(&mut host), ["block:me", "block:c"]);
-    // Another set begins at tsk's own pane, and so does a split whose neighbour was closed.
-    rex_layout(&root, &["window:mine"], &[BOARD]);
-    assert_eq!(anchors(&mut host), ["block:me", "block:me"]);
+    rex_layout(
+        &root,
+        &["window:mine"],
+        &[BOARD, panes[0], panes[1], panes[2]],
+    );
+    answers(["block:s1", "block:s2", "block:s3"]);
+    let anchors = |all: [&str; 3]| all.map(str::to_string).to_vec();
+    assert_eq!(
+        split_set(&state, &ids, &mut host, &root),
+        (3, anchors(["block:me", "block:s1", "block:s2"]))
+    );
+    // One that did not open is no neighbour for the next.
+    answers(["block:s1", "", "block:s3"]);
+    assert_eq!(
+        split_set(&state, &ids, &mut host, &root),
+        (2, anchors(["block:me", "block:s1", "block:s1"]))
+    );
+    // Neither is one that was closed, and another set begins at tsk's own pane.
+    rex_layout(&root, &["window:mine"], &[BOARD, panes[1]]);
+    answers(["block:s1", "block:s2", "block:s3"]);
+    assert_eq!(
+        split_set(&state, &ids, &mut host, &root),
+        (3, anchors(["block:me", "block:me", "block:s2"]))
+    );
     fs::remove_dir_all(root).expect("cleanup");
 }
 
