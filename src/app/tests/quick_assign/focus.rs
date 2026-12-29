@@ -51,8 +51,8 @@ fn ctrl_g_goes_to_the_agent_from_the_board_and_the_page_and_saves_nothing() {
 
 #[test]
 fn an_agent_that_cannot_be_gone_to_says_why_on_the_status_row() {
-    let temp = Temp::new("focus-refused", &[]);
-    let (mut domain, mut model, ids) = board(&temp, &["look at me"]);
+    let temp = Temp::new("focus-refused", &["builder"]);
+    let (mut domain, mut model, ids) = assigned_board(&temp, &["look at me"]);
     select(&mut domain, &mut model, ids[0]);
     let mut host = fake_host(&temp);
     let go = KeyCode::Char('g');
@@ -75,6 +75,7 @@ fn an_agent_that_cannot_be_gone_to_says_why_on_the_status_row() {
         assert!(message.contains(expected), "{message}");
     }
     assert!(host.focused.is_empty());
+    assert_eq!(host.launched, 0);
 }
 
 #[test]

@@ -1205,18 +1205,6 @@ fn a_dispatch_record_changed_before_retry_sends_nothing_to_the_old_pane() {
 }
 
 #[test]
-fn ctrl_g_on_an_assigned_task_never_dispatches() {
-    let temp = Temp::new("no-ctrl-g", &["builder"]);
-    let (mut domain, mut model, ids) = assigned_board(&temp, &["assigned"]);
-    select(&mut domain, &mut model, ids[0]);
-    let mut host = fake_host(&temp);
-    let intent = key(&model, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    assert_eq!(intent, BoardIntent::FocusAgent);
-    handle(&temp, &mut domain, &mut model, intent, &mut host);
-    assert_eq!(host.launched, 0);
-}
-
-#[test]
 fn ctrl_s_on_an_unassigned_task_only_starts() {
     let temp = Temp::new("start-unassigned", &["builder"]);
     let (mut domain, mut model, ids) = board(&temp, &["do it myself"]);

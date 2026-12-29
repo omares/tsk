@@ -175,20 +175,20 @@ fn an_agent_in_another_session_is_shown_by_the_app_or_said_to_be_there() {
     assert_eq!(go(), PaneFocus::Shown);
     let asked = "do session.select session_id=session:stub window_id=window:w -C client:app";
     assert_eq!(temp.calls("session.select"), [asked]);
-    // Rex may leave the state out.
-    temp.clients(&[
-        stale,
-        &app.replace(r#""connection_state":"connected","#, ""),
-    ]);
-    assert_eq!(go(), PaneFocus::Shown);
-    assert_eq!(temp.calls("session.select"), [asked; 2]);
+    // Rex may leave the state out, or name one that tsk does not know.
+    for state in ["", r#""connection_state":"reconnecting","#] {
+        let unsure = app.replace(r#""connection_state":"connected","#, state);
+        temp.clients(&[stale, &unsure]);
+        assert_eq!(go(), PaneFocus::Shown);
+    }
+    assert_eq!(temp.calls("session.select"), [asked; 3]);
 
     // No app that shows tsk, or two of them: none is asked.
     for clients in [&[other, stale, cli][..], &[app, app]] {
         temp.clients(clients);
         assert_eq!(go(), PaneFocus::OtherSession);
     }
-    assert_eq!(temp.calls("session.select").len(), 2);
+    assert_eq!(temp.calls("session.select").len(), 3);
 
     temp.clients(&[app]);
     fs::write(temp.0.join("select-fails"), "").expect("flag");
