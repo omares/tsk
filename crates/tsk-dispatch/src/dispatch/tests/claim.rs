@@ -1198,7 +1198,7 @@ fn a_note_that_cannot_be_written_costs_none_before_it() {
     let launched = launch_with_host(&job, None, &mut adopting).expect("adopted");
     fs::write(dir.join("tsk.json"), "{").expect("break");
     let (_, saved) = save_recording(&board.store, &mut state, (), |_, ()| ());
-    unrecorded_save(&mut adopting, &launched, &saved.expect_err("broken"));
+    unrecorded_save(&mut adopting, 1, &launched, &saved.expect_err("broken"));
     drop(launched);
     fs::copy(&whole, dir.join("tsk.json")).expect("repair");
 

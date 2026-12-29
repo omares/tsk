@@ -267,9 +267,9 @@ pub struct CleanupPreview {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CleanupResult {
-    /// Why the bounded fetch failed, and what was left open beside the workspace.
+    /// Why the bounded fetch failed.
     pub warning: Option<String>,
-    /// What is still open of the workspace of a worktree already gone, and why.
+    /// What is still open of the workspace, or beside it, and why.
     pub workspace_warning: Option<String>,
     pub branch_reason: Option<BranchRetentionReason>,
     /// The remote a [`BranchRetentionReason::RemoteUnreachable`] names, or the branch a

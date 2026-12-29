@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use uuid::Uuid;
 
 use crate::agents::{
-    AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
+    AgentPlacement, AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
 };
 use crate::domain::{AgentHost, CheckoutMode, Dispatch, DomainState, EnvId, Task};
 
@@ -65,7 +65,9 @@ pub fn run_with_host_base(
     let eligible = check_with_host(state, id, profiles, again, host_kind, host)?;
     let launched = launch_with_host(&eligible, base_override, host)?;
     let launch = launched.clone();
-    commit_launch(state, eligible, launched).map_err(|error| unrecorded(host, &launch, error))
+    let number = eligible.number;
+    commit_launch(state, eligible, launched)
+        .map_err(|error| unrecorded(host, number, &launch, error))
 }
 
 /// The next step after a restore refused a launch's record: the launch was taken back.
@@ -78,10 +80,11 @@ pub(super) const RESTORED_LAUNCH_KEPT: &str = "check or stop it before running a
 /// free again either way.
 pub fn unrecorded(
     host: &mut impl DispatchHost,
+    number: u64,
     launch: &Launched,
     error: DispatchError,
 ) -> DispatchError {
-    let (note, _, _) = take_back(host, &launch.record, &launch.undo);
+    let (note, _, _) = take_back(host, number, &launch.record, &launch.undo);
     launch.claim.clear();
     error.noting(&note)
 }
@@ -91,10 +94,11 @@ pub fn unrecorded(
 /// keeps the launch's note, so the next dispatch picks it up ([`leave_for_next`]).
 pub fn unrecorded_save(
     host: &mut impl DispatchHost,
+    number: u64,
     launch: &Launched,
     error: &crate::store::StoreError,
 ) -> DispatchError {
-    let (note, undone, left) = take_back(host, &launch.record, &launch.undo);
+    let (note, undone, left) = take_back(host, number, &launch.record, &launch.undo);
     // Without the note, the next launch asks the host whether the agent's workspace is there.
     let _ = leave_for_next(&launch.claim, &launch.undo, left.as_ref(), true);
     let note = match (error, undone) {
@@ -109,10 +113,11 @@ pub fn unrecorded_save(
 /// what it had to leave.
 fn take_back(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> (String, bool, Option<LeftBehind>) {
-    let left = undo_launch(host, record, undo);
+    let left = undo_launch(host, number, record, undo);
     let (note, undone) = match &left {
         // Typed into the recorded workspace's pane: the agent runs there.
         None if undo.created == Created::Nothing => ("the agent may still run".into(), false),
@@ -228,18 +233,19 @@ pub struct LeftBehind {
     pub workspace_open: bool,
 }
 
-/// Take back what a launch created after it failed, or after its record could not be saved:
+/// Take back what a launch of task `number` created after it failed, or after its record could not be saved:
 /// the workspace, the worktree unless it holds changes, and a branch made for the launch
 /// while its tip is still where it started. A worktree that stays still loses its workspace,
 /// which stops the agent: with no record, a retry would start a second one beside it.
 /// Returns what stayed, or `None` when nothing did.
 pub fn undo_launch(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> Option<LeftBehind> {
     let Created::There { env, query } = &undo.created else {
-        return undo_here(host, record, undo);
+        return undo_here(host, number, record, undo);
     };
     let undone = host.router().remote(env).undo_launch(query);
     undone.unwrap_or_else(|error| {
@@ -254,6 +260,7 @@ pub fn undo_launch(
 /// [`undo_launch`] for what this machine made.
 pub(super) fn undo_here(
     host: &mut impl DispatchHost,
+    number: u64,
     record: &Dispatch,
     undo: &LaunchUndo,
 ) -> Option<LeftBehind> {
@@ -264,14 +271,12 @@ pub(super) fn undo_here(
         // What another machine made is not this one's to touch.
         Created::Nothing | Created::There { .. } => return None,
         Created::Workspace => {
-            return host
-                .close_workspace(workspace)
-                .err()
-                .map(|error| LeftBehind {
-                    what: format!("{noun} {workspace} ({error})"),
-                    worktree: false,
-                    workspace_open: true,
-                });
+            let closed = host.close_launched(record, number);
+            return closed.err().map(|error| LeftBehind {
+                what: format!("{noun} {workspace} ({error})"),
+                worktree: false,
+                workspace_open: true,
+            });
         }
         Created::Branch {
             branch_from,
@@ -285,13 +290,13 @@ pub(super) fn undo_here(
                 worktree: true,
                 workspace_open,
             };
-            if let Err(error) = host.close_workspace(workspace) {
+            if let Err(error) = host.close_launched(record, number) {
                 return Some(left(format!("{noun} {workspace}: {error}"), true));
             }
-            if let Err(error) = host.leave_branch(&undo.project, &record.branch, previous) {
-                return Some(left(error, false));
-            }
-            return delete_made_branch(host, record, undo, branch_from.as_deref());
+            return match host.leave_branch(&undo.project, &record.branch, previous) {
+                Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
+                Err(error) => Some(left(error, false)),
+            };
         }
         Created::Worktree { branch_from } => branch_from,
     };
@@ -311,37 +316,46 @@ pub(super) fn undo_here(
         worktree: true,
         workspace_open: false,
     };
-    let removed = if host.platform() == HostPlatform::Windows {
-        // Closing first ends the agent, so nothing holds the checkout git removes.
-        host.close_workspace(workspace)
-            .map_err(both)
-            .and_then(|()| {
-                let preview = CleanupPreview {
-                    number: 0,
-                    title: String::new(),
-                    project: undo.project.clone(),
-                    record: record.clone(),
-                    inspection: CleanupInspection::default(),
-                };
-                remove_windows_worktree(host, &preview)
-                    .map(|()| host.mark_removal(workspace, false))
-                    .map_err(|error| checkout(error.reason()))
-            })
+    let windows = host.platform() == HostPlatform::Windows;
+    // Closing first ends the agent, so nothing holds the checkout git removes, or writes there. Herdr
+    // removes the worktree by its open workspace.
+    let closes_first = windows || host.launches_as_command();
+    if closes_first {
+        if let Err(error) = host.close_launched(record, number) {
+            return Some(both(error));
+        }
+    }
+    let removed = if windows {
+        let preview = CleanupPreview {
+            number: 0,
+            title: String::new(),
+            project: undo.project.clone(),
+            record: record.clone(),
+            inspection: CleanupInspection::default(),
+        };
+        remove_windows_worktree(host, &preview)
+            .map(|()| host.mark_removal(workspace, false))
+            .map_err(|error| checkout(error.reason()))
     } else {
         match host.worktree_dirty(worktree) {
             Ok(false) => host.remove_host_worktree(workspace),
             Ok(true) => Err(CleanupError::DirtyWorktree.reason()),
             Err(error) => Err(error),
         }
-        .map_err(|reason| match host.close_workspace(workspace) {
-            Ok(()) => checkout(reason),
-            Err(error) => both(format!("{reason}; {error}")),
+        .map_err(|reason| {
+            if closes_first {
+                return checkout(reason);
+            }
+            match host.close_launched(record, number) {
+                Ok(()) => checkout(reason),
+                Err(error) => both(format!("{reason}; {error}")),
+            }
         })
     };
-    if let Err(left) = removed {
-        return Some(left);
+    match removed {
+        Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
+        Err(left) => Some(left),
     }
-    delete_made_branch(host, record, undo, branch_from.as_deref())
 }
 
 /// Delete the branch a launch made at `tip`, while it is still there. What stayed, if it did.
@@ -545,6 +559,7 @@ pub(super) fn launch_here(
     }
     let in_place = eligible.asked.is_none()
         && works_in_place(host, task, profile, settings.as_ref(), &dispatch_settings);
+    let placement = host.placement(dispatch_settings.placement_in(profile, settings.as_ref()));
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -575,7 +590,7 @@ pub(super) fn launch_here(
         launcher: String::new(),
         naming: None,
         tabs_before: None,
-        shares_tab: false,
+        shares_tab: PaneUse::New(placement).shares_tab(),
         undo: None,
     };
     let mut pane_use = PaneUse::Type;
@@ -841,6 +856,9 @@ pub(super) fn launch_here(
         true => own_launcher(&launcher_key(&record)),
         false => record.session.clone(),
     };
+    if undo.created != Created::Nothing {
+        pane_use = PaneUse::New(placement);
+    }
     let mut note = LaunchNote {
         stage: LaunchStage::Launching,
         project: project.to_path_buf(),
@@ -853,7 +871,7 @@ pub(super) fn launch_here(
             name: agent.clone(),
         }),
         tabs_before,
-        shares_tab: false,
+        shares_tab: pane_use.shares_tab(),
         undo: Some(undo.clone()),
     };
     let launch = run_launch(
@@ -861,15 +879,7 @@ pub(super) fn launch_here(
         platform,
         powershell.as_deref(),
         &launcher,
-        (
-            &record.session,
-            &pane_id,
-            if undo.created == Created::Nothing {
-                pane_use
-            } else {
-                PaneUse::New
-            },
-        ),
+        (&record.session, &pane_id, pane_use),
         &rendered,
         (&agent, Path::new(&record.worktree)),
         // A relaunch's new tab goes back to the recorded tab's session while it is open.
@@ -881,7 +891,7 @@ pub(super) fn launch_here(
         },
     );
     match launch {
-        // Rex opens the tab with the launch: it replaces the provisional id. A replaced or
+        // Rex opens the tab or pane with the launch: it replaces the provisional id. A replaced or
         // added agent block keeps its tab, so only the id of a recorded pane changes.
         Ok(Some((session, _, tidied))) => {
             record.session = session;
@@ -905,7 +915,7 @@ pub(super) fn launch_here(
         }
         Err(LaunchFailure { error, started }) => {
             // Nothing records this launch: take back what it created, or `tsk clean` never could.
-            let left = undo_launch(host, &record, &undo);
+            let left = undo_launch(host, number, &record, &undo);
             let may_run = started == Started::Unknown;
             if let (Some(previous), false) = (&switched_from, may_run) {
                 let _ = host.leave_branch(project, &record.branch, previous);
@@ -1057,15 +1067,15 @@ pub(super) fn timed_out(reason: &str) -> bool {
 /// Type the launch line into the pane: a fixed line that runs a launcher script, deleted again
 /// when the pane never ran it. No task text and no `env` value is ever typed.
 ///
-/// A host that [`DispatchHost::launches_as_command`] instead opens a tab, labelled with
+/// A host that [`DispatchHost::launches_as_command`] instead opens a tab or pane, labelled with
 /// `session.0` in worktree `session.1`, whose command runs the launcher: its `(workspace id,
 /// pane id)` comes back. Its relaunch into a recorded pane (`reuse`, a bare shell a server
 /// restart left) labels the pane `session.0` and types the fixed line, as Herdr's does.
 /// How a launch uses the pane it was handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneUse {
-    /// A new worktree or workspace: a host that launches as a command opens a tab.
-    New,
+    /// A new worktree or workspace: a host that launches as a command opens a tab or pane.
+    New(AgentPlacement),
     /// A relaunch types into the pane, a shell left in the worktree.
     Type,
     /// A relaunch replaces the pane, whose agent exited, with a new one in its tab.
@@ -1073,6 +1083,13 @@ enum PaneUse {
     /// A relaunch opens a new agent pane beside this one in its tab, the agent's own pane
     /// having been closed.
     Add,
+}
+
+impl PaneUse {
+    /// Whether the launch opens a new place that is one pane of a tab it shares.
+    fn shares_tab(self) -> bool {
+        matches!(self, Self::New(placement) if placement != AgentPlacement::Tab)
+    }
 }
 
 /// Launch the agent: `Some((session, pane, note))` when a host that launches as a command
@@ -1119,26 +1136,28 @@ fn run_launch(
                 launcher_command(powershell, &launcher)
             }
         };
-        let opened = if let Err(reason) = sending() {
-            Err(LaunchFailure::from(reason))
-        } else if pane_use == PaneUse::Replace {
-            host.replace_agent_pane(pane_id, session.0, session.1, &command)
+        sending()?;
+        let opened = match pane_use {
+            PaneUse::Type => Err(LaunchFailure::from(
+                "a launch into the recorded pane opens no other one".to_string(),
+            )),
+            PaneUse::Replace => host
+                .replace_agent_pane(pane_id, session.0, session.1, &command)
                 .map(|(pane, note)| (rex::record_id(workspace_id, &pane), pane, note))
-                .map_err(LaunchFailure::from)
-        } else if pane_use == PaneUse::Add {
-            host.add_agent_pane(pane_id, session.0, session.1, &command)
+                .map_err(LaunchFailure::from),
+            PaneUse::Add => host
+                .add_agent_pane(pane_id, session.0, session.1, &command)
                 .map(|pane| (rex::record_id(workspace_id, &pane), pane, None))
-                .map_err(LaunchFailure::from)
-        } else {
-            host.open_agent_session(near, session.0, session.1, &command)
-                .map(|(session, pane)| (session, pane, None))
+                .map_err(LaunchFailure::from),
+            PaneUse::New(placement) => host
+                .open_agent_session(placement, near, session.0, session.1, &command)
                 .map_err(|error| match error {
                     OpenSessionError::Failed(reason) => LaunchFailure::from(reason),
                     OpenSessionError::Uncertain(reason) => LaunchFailure {
                         error: DispatchError::Host(reason),
                         started: Started::TabUnknown,
                     },
-                })
+                }),
         };
         return opened.map(Some);
     }

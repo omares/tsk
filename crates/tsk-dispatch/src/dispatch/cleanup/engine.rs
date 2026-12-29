@@ -54,7 +54,7 @@ pub fn inspect_still_missing(
         false => host_kind,
     };
     let mut preview = inspect_planned(&plan, asked, host).ok()?;
-    preview.inspection.workspace_exists |= is_pane;
+    preview.inspection.workspace_exists |= is_pane && host_kind.is_hosted();
     (!preview.inspection.worktree_exists).then_some(preview)
 }
 
@@ -206,9 +206,7 @@ pub(in crate::dispatch) fn clean_here(
 
     // The branch a PR merged into when it was not the recorded base.
     let mut merged_into = None;
-    // Why the workspace of a worktree already gone stayed open.
-    let mut close_warning = None;
-    // What stayed open beside a workspace that was closed.
+    // Why the workspace stayed open, or what did beside it.
     let mut left_open = None;
     let (worktree, deletion, workspace) = if preview.inspection.worktree_exists {
         let workspace_removed = host_kind.is_hosted() && preview.inspection.workspace_exists;
@@ -264,7 +262,7 @@ pub(in crate::dispatch) fn clean_here(
         let workspace = if host_kind.is_hosted() && preview.inspection.workspace_exists {
             let (workspace, warning) =
                 close_orphaned_workspace(host, &preview.record, preview.number);
-            close_warning = warning;
+            left_open = warning;
             workspace
         } else {
             untouched_workspace(host_kind, &preview.inspection)
@@ -296,8 +294,8 @@ pub(in crate::dispatch) fn clean_here(
         _ => None,
     };
     Ok(CleanupResult {
-        warning: join_warnings(preview.inspection.warning, left_open),
-        workspace_warning: close_warning,
+        warning: preview.inspection.warning,
+        workspace_warning: left_open,
         branch_reason,
         remote,
         number: preview.number,
@@ -329,8 +327,8 @@ fn clean_in_place(
     };
     host.remove_launcher(&launcher_key(&preview.record));
     Ok(CleanupResult {
-        warning: left_open,
-        workspace_warning: None,
+        warning: None,
+        workspace_warning: left_open,
         branch_reason: Some(BranchRetentionReason::InPlace),
         remote: None,
         number: preview.number,

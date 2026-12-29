@@ -72,7 +72,7 @@ impl<'h, H: DispatchHost> LocalExecutor<'h, H> {
         query: &LaunchQuery,
         launched: &Launched,
     ) -> Result<Option<LeftBehind>, DispatchError> {
-        let left = undo_here(self.host, &launched.record, &launched.undo);
+        let left = undo_here(self.host, query.number, &launched.record, &launched.undo);
         self.close_operation(query, None)?;
         leave_for_next(&launched.claim, &launched.undo, left.as_ref(), false)
             .map_err(DispatchError::Host)?;

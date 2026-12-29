@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::agents::{DispatchSettings, MergeMethod, WorktreeSource};
+use crate::agents::{AgentPlacement, DispatchSettings, MergeMethod, WorktreeSource};
 use crate::domain::Dispatch;
 
 use uuid::Uuid;
@@ -71,12 +71,12 @@ impl From<String> for RootPaneError {
     }
 }
 
-/// Why [`DispatchHost::open_agent_session`] has no tab to hand back.
+/// Why [`DispatchHost::open_agent_session`] has no tab or pane to hand back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenSessionError {
-    /// No tab opened, or the one that opened was closed again.
+    /// None opened, or the one that opened was closed again.
     Failed(String),
-    /// The host took the request but its answer names no tab: one may be open, running the
+    /// The host took the request but its answer names none: one may be open, running the
     /// agent in the worktree, so the checkout stays.
     Uncertain(String),
 }
@@ -566,16 +566,23 @@ pub trait DispatchHost {
     fn launches_as_command(&self) -> bool {
         false
     }
-    /// Open the tab that runs `command` in `worktree`, labelled `label`: `(workspace id,
-    /// pane id)`. `near` is the workspace a relaunch replaces, whose session the tab goes back
-    /// to while it is open. Only a host that [`Self::launches_as_command`] has one.
+    /// Where an agent opens whose settings say `wanted`: in a tab, unless this host runs in a pane
+    /// that it can open another one beside.
+    fn placement(&self, _wanted: AgentPlacement) -> AgentPlacement {
+        AgentPlacement::Tab
+    }
+    /// Open the tab or pane that runs `command` in `worktree`, labelled `label`: `(workspace id,
+    /// pane id, note)`, with a note on what did not go as asked. `placement` is what
+    /// [`Self::placement`] gave. `near` is the workspace a relaunch replaces, whose session a tab
+    /// goes back to while it is open. Only a host that [`Self::launches_as_command`] has one.
     fn open_agent_session(
         &mut self,
+        _placement: AgentPlacement,
         _near: Option<&str>,
         _label: &str,
         _worktree: &Path,
         _command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
         Err(OpenSessionError::Failed(
             "this host cannot open an agent session".into(),
         ))
@@ -627,8 +634,6 @@ pub trait DispatchHost {
     /// The pause before cleanup checks a worktree again that files still in use blocked: a
     /// closed workspace's agent may take a moment to exit.
     fn wait_before_retry(&mut self) {}
-    /// Close a Herdr workspace without touching its checkout (Windows cleanup closes before it
-    /// checks and removes).
     /// Close the workspace of task `number`'s dispatch, `record`. Rex needs the task to
     /// tell its agent from other work in a session a dispatch from before tabs opened.
     fn close_task_workspace(
@@ -636,8 +641,7 @@ pub trait DispatchHost {
         record: &Dispatch,
         _number: u64,
     ) -> Result<WorkspaceClosed, String> {
-        self.close_workspace(&record.session)?;
-        Ok(WorkspaceClosed::whole())
+        self.close_workspace(&record.session)
     }
     /// Close the reviewers of task `number` that outlived the pane its `record` names, before a
     /// relaunch records another one that does not lead to them. Says which may be one and stay open.
@@ -648,7 +652,15 @@ pub trait DispatchHost {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
-    fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String> {
+    /// Close what the launch of task `number` opened, to take the launch back. In Rex another task's
+    /// agent may have opened in the same tab since: that one stays. Fails when the launch's own may
+    /// still be open.
+    fn close_launched(&mut self, record: &Dispatch, _number: u64) -> Result<(), String> {
+        self.close_workspace(&record.session).map(|_| ())
+    }
+    /// Close a Herdr workspace without touching its checkout (Windows cleanup closes before it
+    /// checks and removes).
+    fn close_workspace(&mut self, _workspace_id: &str) -> Result<WorkspaceClosed, String> {
         Err("workspace close is not supported by this host".into())
     }
     /// Record that git's removal of the worktree in `workspace_id` is under way (`true`)

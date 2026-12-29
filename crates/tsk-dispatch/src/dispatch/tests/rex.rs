@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
-use crate::agents::AgentProfiles;
+use crate::agents::{AgentPlacement, AgentProfiles};
 use crate::domain::{AgentHost, DomainState};
 #[cfg(unix)]
 use crate::domain::{ProvenanceOrigin, TaskScope};
@@ -56,7 +56,9 @@ fn an_unrecorded_rex_launch_closes_its_tab_and_takes_worktree_and_branch_back() 
         "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/rex.log\"\n\
          case \"$1\" in api) printf '%s' '{\"window_id\":\"window:w\",\
          \"block_ids\":[\"block:b\"],\"revision\":1}' ;; \
-         window) printf '%s' '{\"windows\":[{\"window_id\":\"window:w\"}]}' ;; esac\n",
+         window) printf '%s' '{\"windows\":[{\"window_id\":\"window:w\"}]}' ;; \
+         block) printf '%s' '{\"blocks\":[{\"block_id\":\"block:b\",\
+         \"label\":\"t1-implementer\",\"window_id\":\"window:w\"}]}' ;; esac\n",
     )
     .expect("stub");
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -107,6 +109,7 @@ fn an_unrecorded_rex_launch_closes_its_tab_and_takes_worktree_and_branch_back() 
     // The record save fails after the tab opened: the launch is taken back.
     let error = unrecorded(
         &mut host,
+        result.number,
         &launch_of(&result),
         DispatchError::Store("disk full".into()),
     );
@@ -152,7 +155,8 @@ const STUB_TAB_CLOSE: &str =
 /// answered, so the next call sees a change. With a `gone` file, `block` calls say not
 /// found; with `kill-fails`, `session kill` fails. `session.new_split` opens `block:c`
 /// beside the anchor, fails with `split-fails`, or succeeds with an unreadable answer with
-/// `split-unreadable`; `block.close` fails with `close-fails`.
+/// `split-unreadable`; `session.new_layer` does the same with `layer-fails` and `layer-unreadable`;
+/// `block.close` fails with `close-fails`.
 /// `target.resolve` answers from `resolve.json`, else finds nothing (`resolve-missing`: a
 /// Rex without the method); `session ls` answers from `sessions.json`. A session named in
 /// `away` is one the tab moved out of: its tab and block lists are empty, and any other
@@ -237,7 +241,7 @@ pub(super) type RexDispatched = (DomainState, Uuid, SystemDispatchHost, PathBuf,
 /// [`rex_dispatched`] from the Rex terminal `here`, with `setup` run on the stub's root
 /// before the dispatch.
 #[cfg(unix)]
-fn rex_dispatched_from(
+pub(super) fn rex_dispatched_from(
     name: &str,
     profiles: &AgentProfiles,
     here: rex::RexHere,
@@ -927,7 +931,11 @@ fn a_rex_relaunch_adds_an_agent_block_when_its_own_was_closed_and_only_shells_ar
 /// Point the stub's blocks at `entries` (`(block, label, window)`) and its session at
 /// `windows`.
 #[cfg(unix)]
-pub(super) fn rex_layout(root: &Path, windows: &[&str], entries: &[(&str, &str, &str)]) {
+pub(in crate::dispatch) fn rex_layout(
+    root: &Path,
+    windows: &[&str],
+    entries: &[(&str, &str, &str)],
+) {
     let blocks = entries
         .iter()
         .map(|(id, label, window)| {
@@ -1322,13 +1330,22 @@ fn a_rex_launch_taken_back_closes_its_tab_where_it_moved() {
     let created = host
         .create_worktree(&project, "tsk/t1-moved", Some("main"), "t1-implementer")
         .expect("worktree");
-    let (tab, _) = host
-        .open_agent_session(None, "t1-implementer", &created.path, &["true".into()])
+    let (tab, _, _) = host
+        .open_agent_session(
+            AgentPlacement::Tab,
+            None,
+            "t1-implementer",
+            &created.path,
+            &["true".into()],
+        )
         .map_err(|error| format!("{error:?}"))
         .expect("tab");
     assert_eq!(tab.as_str(), STUB_TAB);
     rex_move_tab(&root);
     fs::write(root.join("rex.log"), "").expect("log");
+    let (here, task) = (rex::RexHere::default(), (1, created.path.as_path()));
+    let closed = rex::close_workspace(&stub, &here, &tab, task, rex::Closing::Launch);
+    assert_eq!(closed, Ok(WorkspaceClosed::whole()));
     host.remove_host_worktree(&tab).expect("taken back");
     let log = rex_log(&root);
     assert!(
@@ -1725,11 +1742,13 @@ fn a_new_rex_tab_never_opens_beside_the_recorded_tab_while_it_holds_a_block() {
         session: Some("session:here".into()),
     };
     // Open in its own session, with the agent's block: refused.
-    let error = rex::tab_session(&rex, Some(STUB_TAB), &here).expect_err("refused");
+    let error = rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root))
+        .expect_err("refused");
     assert!(error.contains("still open in session:stub"), "{error}");
     // Moved to another session: refused there too.
     rex_move_tab(&root);
-    let error = rex::tab_session(&rex, Some(STUB_TAB), &here).expect_err("refused");
+    let error = rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root))
+        .expect_err("refused");
     assert!(error.contains("still open in session:there"), "{error}");
     // Closed, its session open: the new tab opens in the recorded session.
     fs::remove_file(root.join("away")).expect("rm");
@@ -1740,7 +1759,7 @@ fn a_new_rex_tab_never_opens_beside_the_recorded_tab_while_it_holds_a_block() {
         &[("block:dev", "dev", "window:mine")],
     );
     assert_eq!(
-        rex::tab_session(&rex, Some(STUB_TAB), &here).as_deref(),
+        rex::tab_session(&rex, Some(STUB_TAB), &here, ("t1-implementer", &root)).as_deref(),
         Ok("session:stub")
     );
     fs::remove_dir_all(root).expect("cleanup");
@@ -2001,7 +2020,7 @@ fn a_renamed_agent_block_or_another_tasks_block_is_never_this_tasks_agent() {
 
     for case in [
         vec![("block:b", "renamed by hand")],
-        vec![("block:x", "t99-other")],
+        vec![("block:x", "t99-other"), ("block:b", "renamed by hand")],
     ] {
         blocks(&case);
         fs::write(root.join("rex.log"), "").expect("log");
@@ -2022,6 +2041,11 @@ fn a_renamed_agent_block_or_another_tasks_block_is_never_this_tasks_agent() {
         assert!(!log.contains("session kill"), "{case:?}: {log}");
         assert!(!log.contains("new_split"), "{case:?}: {log}");
     }
+
+    // Another task's agent is not this one's under another label.
+    blocks(&[("block:x", "t99-other")]);
+    let (route, _) = start_route_checked(&task, "you", HostKind::Rex, &mut host);
+    assert!(matches!(route, StartRoute::AgentGone { .. }), "{route:?}");
 
     // Beside another task's block, this task's own is found.
     blocks(&[("block:x", "t99-other"), ("block:b", &ours)]);

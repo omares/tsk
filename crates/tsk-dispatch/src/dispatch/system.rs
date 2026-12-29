@@ -10,7 +10,7 @@ mod terminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::agents::{DispatchSettings, MergeMethod, WorktreeSource};
+use crate::agents::{AgentPlacement, DispatchSettings, MergeMethod, WorktreeSource};
 use crate::domain::Dispatch;
 use crate::worker_hub::WorkerWaker;
 
@@ -108,6 +108,9 @@ pub struct SystemDispatchHost {
     /// Set for the length of one batch dispatch or bulk cleanup: what it learned of each
     /// repository once.
     probes: Option<RepoProbeCache>,
+    /// Set for the length of one batch dispatch: the Rex block that its last split opened. The next
+    /// one opens beside that, so the pane tsk runs in is halved once.
+    last_split: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
     /// Tells the board that work this host runs off its event loop landed.
     waker: WorkerWaker,
     /// The way to the machines that joined this board.
@@ -135,6 +138,7 @@ impl SystemDispatchHost {
             merged: MergedPrs::default(),
             delete_on_merge: std::sync::Arc::default(),
             probes: None,
+            last_split: None,
             waker: WorkerWaker::none(),
             router: ExecutionRouter::default(),
             serving: false,
@@ -171,6 +175,7 @@ impl SystemDispatchHost {
     fn for_batch(&self) -> Self {
         Self {
             probes: Some(RepoProbeCache::default()),
+            last_split: Some(std::sync::Arc::default()),
             ..self.for_worker()
         }
     }
@@ -425,14 +430,19 @@ impl DispatchHost for SystemDispatchHost {
         self.launches_as_command_impl()
     }
 
+    fn placement(&self, wanted: AgentPlacement) -> AgentPlacement {
+        self.placement_impl(wanted)
+    }
+
     fn open_agent_session(
         &mut self,
+        placement: AgentPlacement,
         near: Option<&str>,
         label: &str,
         worktree: &Path,
         command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
-        self.open_agent_session_impl(near, label, worktree, command)
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
+        self.open_agent_session_impl(placement, near, label, worktree, command)
     }
 
     fn inspect_cleanup(
@@ -697,7 +707,7 @@ impl DispatchHost for SystemDispatchHost {
         record: &Dispatch,
         number: u64,
     ) -> Result<WorkspaceClosed, String> {
-        self.close_task_workspace_impl(record, number)
+        self.close_task_workspace_impl(record, number, rex::Closing::Dispatch)
     }
 
     fn close_left_reviewers(
@@ -708,7 +718,12 @@ impl DispatchHost for SystemDispatchHost {
         self.close_left_reviewers_impl(record, number)
     }
 
-    fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {
+    fn close_launched(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
+        self.close_task_workspace_impl(record, number, rex::Closing::Launch)
+            .map(|_| ())
+    }
+
+    fn close_workspace(&mut self, workspace_id: &str) -> Result<WorkspaceClosed, String> {
         self.close_workspace_impl(workspace_id)
     }
 

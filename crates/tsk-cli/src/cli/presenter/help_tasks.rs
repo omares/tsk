@@ -193,7 +193,7 @@ pub fn checks_help() -> CliOutput {
 pub fn dispatch_help() -> CliOutput {
     help(HelpDoc {
         usage: lines(DISPATCH_USAGE),
-        purpose: "Launch the task's assigned agent in its own worktree and a Herdr workspace or Rex tab, then set the task started.".into(),
+        purpose: "Launch the task's assigned agent in its own worktree and a Herdr workspace or Rex tab or pane, then set the task started.".into(),
         groups: vec![
             group("Arguments", &[("<task>", "a task number, L- name or UUID")]),
             group(
@@ -239,6 +239,10 @@ pub fn dispatch_help() -> CliOutput {
                     (
                         "checkout",
                         "worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. The first one set decides: a line !worktree or !branch in the notes, [agent.<name>], [project.\"<path>\"], [dispatch]",
+                    ),
+                    (
+                        "placement",
+                        "in Rex. tab (default): a new tab; split: a pane beside yours; minimized: a minimized pane in your tab. The first one set decides: [agent.<name>], [project.\"<path>\"], [dispatch]",
                     ),
                     (
                         "pull_request",

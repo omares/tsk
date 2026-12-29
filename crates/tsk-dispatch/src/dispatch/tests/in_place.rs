@@ -505,7 +505,7 @@ fn a_tag_named_like_the_branch_does_not_detach_the_folder() {
     folder.git(&["tag", "main"]);
     let result = folder.dispatch(id, false).expect("dispatch");
     let error = DispatchError::Store("disk full".into());
-    unrecorded(&mut folder.host, &launch_of(&result), error);
+    unrecorded(&mut folder.host, result.number, &launch_of(&result), error);
     assert_eq!(folder.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
 }
 
@@ -540,7 +540,13 @@ fn a_launch_that_was_not_recorded_goes_back_to_the_branch_before() {
     let result = folder.dispatch(id, false).expect("dispatch");
     let failed = || DispatchError::Store("disk full".into());
     fs::write(folder.project.join("work.txt"), "work").expect("write");
-    let kept = unrecorded(&mut folder.host, &launch_of(&result), failed()).to_string();
+    let kept = unrecorded(
+        &mut folder.host,
+        result.number,
+        &launch_of(&result),
+        failed(),
+    )
+    .to_string();
     assert!(
         kept.contains("left behind: tsk/t1-fix-login checked out"),
         "{kept}"
@@ -548,7 +554,13 @@ fn a_launch_that_was_not_recorded_goes_back_to_the_branch_before() {
     assert!(folder.project.join("work.txt").exists());
 
     fs::remove_file(folder.project.join("work.txt")).expect("remove");
-    let undone = unrecorded(&mut folder.host, &launch_of(&result), failed()).to_string();
+    let undone = unrecorded(
+        &mut folder.host,
+        result.number,
+        &launch_of(&result),
+        failed(),
+    )
+    .to_string();
     assert!(undone.contains("launch undone"), "{undone}");
     assert_eq!(folder.head(), "main");
     assert_eq!(folder.git(&["branch", "--list", "tsk/*"]), "");

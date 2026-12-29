@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::agents::AgentPlacement;
 use crate::domain::Dispatch;
 
 use super::super::{
@@ -121,27 +122,48 @@ impl SystemDispatchHost {
         self.rex()
     }
 
+    pub(super) fn placement_impl(&self, wanted: AgentPlacement) -> AgentPlacement {
+        match self.rex() && !self.serving && self.rex_here.pane().is_some() {
+            true => wanted,
+            false => AgentPlacement::Tab,
+        }
+    }
+
     pub(super) fn open_agent_session_impl(
         &mut self,
+        placement: AgentPlacement,
         near: Option<&str>,
         label: &str,
         worktree: &Path,
         command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
         if !self.rex() {
             return Err(OpenSessionError::Failed(
                 "this host cannot open an agent session".into(),
             ));
         }
-        let here = match self.serving {
+        let mut here = match self.serving {
             true => rex::RexHere {
                 block: None,
                 session: rex::any_session(&self.rex)?,
             },
             false => self.rex_here.clone(),
         };
-        let session = rex::tab_session(&self.rex, near, &here)?;
-        let opened = rex::open_tab(&self.rex, &session, label, worktree, command)?;
+        // Held until the pane is open: the next one of the set opens beside it.
+        let mut last = self
+            .last_split
+            .as_ref()
+            .filter(|_| placement == AgentPlacement::Split)
+            .map(|last| last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let beside = last.as_deref().cloned().flatten();
+        if let Some(block) = beside.filter(|block| rex::is_open(&self.rex, block)) {
+            here.block = Some(block);
+        }
+        let opened = rex::open_agent(&self.rex, placement, near, &here, label, worktree, command)?;
+        if let Some(last) = last.as_deref_mut() {
+            *last = Some(rex::block_id(&opened.1).to_string());
+        }
+        drop(last);
         // Re-key the worktree to the session: a record save that fails after this undoes the
         // launch by the session id, and must still find the worktree to take back.
         let pending = self
@@ -212,15 +234,14 @@ impl SystemDispatchHost {
     pub(super) fn remove_host_worktree_impl(&mut self, workspace_id: &str) -> Result<(), String> {
         if self.rex() {
             // Only a launch this host started and could not record is taken back here; cleanup
-            // of a recorded Rex dispatch closes its tab and removes the worktree with git
-            // ([`clean_planned_with_host`]). The session closes first, so no agent is left
-            // running in the removed checkout.
+            // of a recorded Rex dispatch removes the worktree with git
+            // ([`clean_planned_with_host`]). Either has closed the agent's tab or pane by then
+            // ([`Self::close_task_workspace_impl`]).
             let (project, worktree) = self
                 .rex_pending
                 .get(workspace_id)
                 .cloned()
                 .ok_or_else(|| format!("{workspace_id} is not a launch this host took back"))?;
-            rex::close_workspace(&self.rex, workspace_id)?;
             system_remove_git_worktree(&project, &worktree, None)?;
             self.rex_pending.remove(workspace_id);
             return Ok(());
@@ -540,13 +561,13 @@ impl SystemDispatchHost {
         &mut self,
         record: &Dispatch,
         number: u64,
+        closing: rex::Closing,
     ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
-            let worktree = Path::new(&record.worktree);
-            return rex::close_task_workspace(&self.rex, &record.session, number, worktree);
+            let task = (number, Path::new(&record.worktree));
+            return rex::close_workspace(&self.rex, &self.rex_here, &record.session, task, closing);
         }
-        self.close_workspace_impl(&record.session)?;
-        Ok(WorkspaceClosed::whole())
+        self.close_workspace_impl(&record.session)
     }
 
     pub(super) fn close_left_reviewers_impl(
@@ -561,15 +582,18 @@ impl SystemDispatchHost {
         }
     }
 
-    pub(super) fn close_workspace_impl(&mut self, workspace_id: &str) -> Result<(), String> {
+    pub(super) fn close_workspace_impl(
+        &mut self,
+        workspace_id: &str,
+    ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
-            return rex::close_workspace(&self.rex, workspace_id);
+            return Err("a Rex tab or pane is closed for its task only".into());
         }
         let output = crate::process::output(
             Command::new(&self.herdr).args(["workspace", "close", workspace_id]),
             "herdr",
             HERDR_CALL_TIMEOUT,
         )?;
-        herdr_json(output).map(|_| ())
+        herdr_json(output).map(|_| WorkspaceClosed::whole())
     }
 }
