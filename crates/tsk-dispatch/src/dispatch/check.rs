@@ -17,7 +17,6 @@ use super::{
     launch::works_in_place,
     naming::{free_branch, rendered_artifacts, rendered_steps, DispatchNames},
     route::owned_elsewhere,
-    system::in_place::is_project_folder,
     DispatchError, DispatchHost, HostKind,
 };
 
@@ -428,12 +427,19 @@ pub fn preview_prompt(
         .and_then(|project| profiles.project(project));
     let mut worktree_source = WorktreeSource::Default;
     let mut cleaned = false;
-    let live = task.dispatch.as_ref().filter(|record| !record.cleaned);
-    let in_place = match (&project, live) {
-        (Some(project), Some(record)) => is_project_folder(project, Path::new(&record.worktree)),
-        (Some(_), None) => works_in_place(host, task, settings, &dispatch_settings),
-        (None, _) => false,
-    };
+    // A dispatch on another machine left nothing here for a relaunch to go on from.
+    let before = task.dispatch.as_ref().filter(|record| record.env.is_none());
+    let in_place = project.as_deref().is_some_and(|project| {
+        works_in_place(
+            host,
+            task,
+            before,
+            project,
+            profile,
+            settings,
+            &dispatch_settings,
+        )
+    });
     // Where a launch would work, `None` when no root is known.
     let place = |root: Option<PathBuf>, project: &Path, branch: &str| {
         let path = match in_place {

@@ -61,6 +61,24 @@ impl Folder {
         id
     }
 
+    /// Set `checkout` to `others` for `[dispatch]` and the project, and to `profile` for the agent.
+    fn checkouts(&mut self, others: &str, profile: &str) {
+        let config = format!(
+            "[dispatch]\ncheckout = \"{others}\"\n[project.'{}']\ncheckout = \"{others}\"\n\
+             [agent.implementer]\ncommand = [\"runner\"]\ncheckout = \"{profile}\"\n",
+            self.project.display()
+        );
+        fs::write(self.root.join("state/config.toml"), config).expect("config");
+        self.profiles = AgentProfiles::load(self.root.join("state")).expect("profiles");
+    }
+
+    fn previews_in_place(&mut self, id: Uuid) -> bool {
+        let base = Some("main");
+        preview_prompt(&self.state, id, &self.profiles, base, &mut self.host)
+            .expect("preview")
+            .in_place
+    }
+
     fn save(&mut self) {
         let store = TaskStore::new(self.root.join("state"));
         store.save(&self.state).expect("save");
@@ -194,6 +212,67 @@ fn the_notes_decide_over_the_setting_both_ways() {
     let result = folder.dispatch(id, false).expect("dispatch");
     assert_ne!(Path::new(&result.record.worktree), folder.project);
     assert_eq!((folder.head().as_str(), folder.worktrees()), ("main", 2));
+}
+
+#[test]
+fn the_profile_decides_over_project_and_dispatch_and_the_notes_over_the_profile() {
+    for (others, own, notes, in_place) in [
+        ("worktree", "branch", None, true),
+        ("branch", "worktree", None, false),
+        ("branch", "branch", Some("!worktree"), false),
+        ("worktree", "worktree", Some("!branch"), true),
+    ] {
+        let case = format!("{others}, {own}, {notes:?}");
+        let mut folder = Folder::new("profile-checkout");
+        folder.checkouts(others, own);
+        let id = folder.task("Fix login", notes);
+        assert_eq!(folder.previews_in_place(id), in_place, "{case}");
+        let result = folder.dispatch(id, false).expect("dispatch");
+        let worktree = Path::new(&result.record.worktree);
+        assert_eq!(worktree == folder.project, in_place, "{case}");
+        assert_eq!(folder.worktrees(), if in_place { 1 } else { 2 }, "{case}");
+    }
+}
+
+#[test]
+fn a_relaunch_keeps_the_place_of_the_dispatch_whatever_the_profile_says_by_then() {
+    for (first, then) in [("branch", "worktree"), ("worktree", "branch")] {
+        for cleaned in [false, true] {
+            let case = format!("{first}, then {then}, cleaned: {cleaned}");
+            let mut folder = Folder::new("profile-relaunch");
+            folder.checkouts(first, first);
+            let id = folder.task("Fix login", None);
+            folder.dispatch(id, false).expect("dispatch");
+            if cleaned {
+                clean_with_host(&mut folder.state, id, HostKind::Rex, &mut folder.host)
+                    .expect("clean");
+                folder.save();
+            }
+            folder.close_tab();
+            folder.checkouts(then, then);
+            let in_place = first == "branch";
+            assert_eq!(folder.previews_in_place(id), in_place, "{case}");
+            let result = folder.dispatch(id, true).expect(&case);
+            let worktree = Path::new(&result.record.worktree);
+            assert_eq!(worktree == folder.project, in_place, "{case}");
+        }
+    }
+}
+
+#[test]
+fn the_notes_move_a_relaunch_only_once_its_place_was_cleaned_up() {
+    let mut folder = Folder::new("notes-relaunch");
+    let id = folder.task("Fix login", None);
+    folder.dispatch(id, false).expect("dispatch");
+    let scope = folder.state.get(id).expect("task").scope.clone();
+    let notes = Some("!worktree".into());
+    folder
+        .state
+        .edit(id, "Fix login", notes, scope, None)
+        .expect("edit");
+    assert!(folder.previews_in_place(id));
+    clean_with_host(&mut folder.state, id, HostKind::Rex, &mut folder.host).expect("clean");
+    assert!(!folder.previews_in_place(id));
 }
 
 #[test]

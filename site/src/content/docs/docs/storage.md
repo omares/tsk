@@ -109,6 +109,7 @@ PI_PROVIDER = "anthropic"
 | `prompt` | No | The agent's first message. Replaces project `prompt`, `[dispatch] prompt`, and the default |
 | `prompt_append` | No | Text added after the prompt, after `[dispatch]` and project `prompt_append`. A table sets `prompt` or `prompt_append`, not both |
 | `env` | No | Environment variables for this agent only, as strings |
+| `checkout` | No | `worktree` or `branch`: where this agent [works](#checkout). Overrides the project's and `[dispatch]` `checkout` |
 
 - A name follows the thread rules: lowercase letters, digits, `-` and `.`, starting with a letter or digit, up to 32 characters. Quote a name with dots: `[agent."review.strict"]`.
 - tsk sets `TSK_AGENT` to the profile name, so the agent's blocks, reviews, and replies carry that name.
@@ -263,11 +264,15 @@ prompt_append = "Skip opening a pull request until tests pass."
 
 ### Checkout
 
-`checkout` says where a dispatched agent works. Set it for every project under `[dispatch]`, or for one under [`[project."<path>"]`](#project-settings), which wins:
+`checkout` says where a dispatched agent works. Set it for every project, for one project, or for one agent:
 
 ```toml
-[project."~/code/my-app"]
+[dispatch]
 checkout = "branch"   # "worktree" (the default) or "branch"
+
+[agent.planner]
+command = ["claude"]
+checkout = "worktree"
 ```
 
 | Value | The agent works |
@@ -275,7 +280,15 @@ checkout = "branch"   # "worktree" (the default) or "branch"
 | `worktree` | In a worktree of its own |
 | `branch` | On a new branch in the project folder, one task at a time |
 
-A line `!worktree` or `!branch` in a task's notes decides for that task, whatever the setting says. What each means for launches and cleanup: [worktree or branch](/docs/dispatch/#worktree-or-branch).
+The first one set decides:
+
+1. A line `!worktree` or `!branch` in the task's notes.
+2. `checkout` in the assignee's [`[agent.<name>]`](#agent-profiles).
+3. `checkout` in [`[project."<path>"]`](#project-settings).
+4. `checkout` in `[dispatch]`.
+5. A worktree.
+
+A changed setting counts for new dispatches, not for a [relaunch](/docs/dispatch/#relaunch). What each means for launches and cleanup: [worktree or branch](/docs/dispatch/#worktree-or-branch).
 
 ### Merge method
 

@@ -6,7 +6,9 @@ use std::time::SystemTime;
 
 use uuid::Uuid;
 
-use crate::agents::{AgentProfiles, DispatchSettings, ProjectSettings, RenderContext};
+use crate::agents::{
+    AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
+};
 use crate::domain::{AgentHost, CheckoutMode, Dispatch, DomainState, EnvId, Task};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -539,7 +541,15 @@ pub(super) fn launch_here(
         }
     }
     let in_place = eligible.asked.is_none()
-        && works_in_place(host, task, settings.as_ref(), &dispatch_settings);
+        && works_in_place(
+            host,
+            task,
+            relaunched,
+            project,
+            profile,
+            settings.as_ref(),
+            &dispatch_settings,
+        );
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -925,17 +935,29 @@ pub(super) fn launch_here(
     })
 }
 
-/// Whether a launch of `task` on this machine works on a branch in the project's own folder: what
-/// its notes ask for, else what `config.toml` says.
+/// Whether a launch of `task` on this machine works on a branch in the project's own folder. A
+/// dispatch that is not cleaned up stays where it is. Otherwise the first of these says it: the
+/// task's notes, the place of the `before` it relaunches, `config.toml`.
 pub(super) fn works_in_place(
     host: &impl DispatchHost,
     task: &Task,
-    project: Option<&ProjectSettings>,
+    before: Option<&Dispatch>,
+    project: &Path,
+    profile: &AgentProfile,
+    settings: Option<&ProjectSettings>,
     dispatch: &DispatchSettings,
 ) -> bool {
-    let asked = task.notes.as_deref().and_then(CheckoutMode::of_notes);
-    let mode = asked.unwrap_or_else(|| dispatch.checkout_in(project));
-    host.works_in_place() && mode == CheckoutMode::Branch
+    let was_in_place = before.map(|record| is_project_folder(project, Path::new(&record.worktree)));
+    if let (Some(place), Some(false)) = (was_in_place, before.map(|record| record.cleaned)) {
+        return place;
+    }
+    if !host.works_in_place() {
+        return false;
+    }
+    if let Some(asked) = task.notes.as_deref().and_then(CheckoutMode::of_notes) {
+        return asked == CheckoutMode::Branch;
+    }
+    was_in_place.unwrap_or_else(|| dispatch.checkout_in(profile, settings) == CheckoutMode::Branch)
 }
 
 /// Make the place a launch works in: a worktree, or `in_place` the task's branch in the project's

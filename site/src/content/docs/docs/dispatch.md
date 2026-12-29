@@ -122,7 +122,7 @@ A task decides for itself with a line `!worktree` or `!branch` in its notes. The
 | `tsk add`, `tsk edit` | `--worktree` or `--branch` |
 | Task page | Type the line in the notes. Delete it to go back to the default |
 
-Without that line the [`checkout`](/docs/storage/#checkout) setting of the project decides, then the one for all projects. The default is a worktree.
+Without that line the [`checkout`](/docs/storage/#checkout) setting decides. The default is a worktree.
 
 On a branch in the project folder:
 
@@ -381,6 +381,8 @@ worktree  ~/.tsk/worktrees/app/tsk-t12-fix-login-timeout
 `y` relaunches and starts, `n` only starts, and `Esc` changes nothing. Palette **dispatch again** relaunches the cursor task without asking.
 
 A relaunch keeps the recorded base and names, even if the task's base changed since. In Herdr, it opens a new workspace on the kept worktree when the old one is closed. After a cleanup, it recreates the worktree from the kept branch, or from the original starting commit when the branch was deleted.
+
+A relaunch keeps the [place](#worktree-or-branch) the task was dispatched to, whatever `checkout` says by then. To move a task, clean it up, put `!worktree` or `!branch` in its notes, then relaunch.
 
 In Rex, a relaunch picks where the agent runs from what is left in its tab. Panes in your other tabs never count:
 
