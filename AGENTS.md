@@ -768,7 +768,7 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   removes that worktree: `herdr worktree remove` would close the workspace. Herdr may give a closed
   pane's id to another, so a pane counts only with the task's agent name, never by its id alone.
 - A split in the workspace of a Herdr dispatch outlives it: with another task's pane there, cleanup
-  closes only the task's own panes (`DispatchHost::holds_other_agents`) and git removes the worktree.
+  closes only the task's own panes (`DispatchHost::shares_workspace`) and git removes the worktree.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

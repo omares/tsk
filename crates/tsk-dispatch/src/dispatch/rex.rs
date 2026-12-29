@@ -1747,7 +1747,7 @@ fn resume_dirs(program: &Path, pane: &str) -> Result<Vec<String>, String> {
 }
 
 /// Whether `dir` is in `worktree`, which may be deleted by now.
-fn is_in(dir: &Path, worktree: &Path) -> bool {
+pub(super) fn is_in(dir: &Path, worktree: &Path) -> bool {
     if worktree.exists() {
         return super::reply::path_within(dir, worktree);
     }

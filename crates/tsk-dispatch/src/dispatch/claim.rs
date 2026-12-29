@@ -687,15 +687,16 @@ pub(super) fn leftover(
             let has_pane = herdr_pane::names_pane(&record.session);
             if record.host == AgentHost::Herdr && (note.shares_tab || has_pane) {
                 record.worktree = worktree.path.to_string_lossy().into_owned();
-                let is_open = match has_pane.then(|| host.find_agent(&record, Some(&note.agent))) {
-                    Some(Err(RootPaneError::Failed(reason))) => {
-                        return Err(DispatchError::Host(reason))
+                if has_pane {
+                    match host.find_agent(&record, Some(&note.agent)) {
+                        Ok(_) => return Ok(Leftover::Worktree(record)),
+                        Err(RootPaneError::WorkspaceGone(_)) => {}
+                        Err(RootPaneError::Failed(reason)) => {
+                            return Err(DispatchError::Host(reason))
+                        }
                     }
-                    found => matches!(found, Some(Ok(_))),
-                };
-                if !is_open {
-                    record.session = herdr_pane::pending_id(&worktree.path);
                 }
+                record.session = herdr_pane::pending_id(&worktree.path);
                 return Ok(Leftover::Worktree(record));
             }
             // Opening a worktree that is open already answers with its workspace.

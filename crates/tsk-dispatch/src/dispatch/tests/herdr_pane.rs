@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 use uuid::Uuid;
@@ -13,7 +12,7 @@ use crate::store::TaskStore;
 
 use super::super::launch::Created;
 use super::super::*;
-use super::kit::profiles_from;
+use super::kit::{git_ok, profiles_from};
 use super::rex::rex_repo;
 
 /// A pane is a file `panes/<id>` of its workspace, label, cwd and agent, and a workspace with a
@@ -220,14 +219,7 @@ impl Board {
     }
 
     fn has_branch(&self, branch: &str) -> bool {
-        Command::new("git")
-            .arg("-C")
-            .arg(&self.project)
-            .args(["rev-parse", "--verify", "--quiet", branch])
-            .output()
-            .expect("git")
-            .status
-            .success()
+        !git_ok(&self.project, &["branch", "--list", branch]).is_empty()
     }
 
     /// What an interrupted launch of the task noted last, `stage` being how far it got.

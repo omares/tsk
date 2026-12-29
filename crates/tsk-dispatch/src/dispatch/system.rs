@@ -720,9 +720,8 @@ impl DispatchHost for SystemDispatchHost {
         self.wait_before_retry_impl()
     }
 
-    fn holds_other_agents(&mut self, record: &Dispatch, number: u64) -> Result<bool, String> {
-        self.neighbours_of(record, number)
-            .map(|others| !others.is_empty())
+    fn shares_workspace(&mut self, record: &Dispatch, number: u64) -> Result<bool, String> {
+        self.shares_workspace_impl(record, number)
     }
 
     fn close_task_workspace(

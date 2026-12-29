@@ -291,6 +291,19 @@ pub(super) fn herdr_pane_is_shell(program: &Path, pane_id: &str) -> bool {
     herdr_json(output).is_ok_and(|value| herdr_process_info_is_shell(&value))
 }
 
+/// `herdr agent get <pane_id>`: what runs in the pane.
+pub(in crate::dispatch) fn herdr_pane_agent(
+    program: &Path,
+    pane_id: &str,
+) -> Result<PaneAgent, String> {
+    let output = crate::process::output(
+        Command::new(program).args(["agent", "get", pane_id]),
+        "herdr",
+        HERDR_CALL_TIMEOUT,
+    )?;
+    pane_agent_outcome(output.status.success(), &output.stdout, &output.stderr)
+}
+
 /// `herdr pane close <pane_id>`.
 pub(in crate::dispatch) fn herdr_close_pane(program: &Path, pane_id: &str) -> Result<(), String> {
     let output = crate::process::output(

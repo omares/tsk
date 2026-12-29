@@ -40,10 +40,12 @@ pub(super) fn launcher_file_name(workspace_id: &str, platform: HostPlatform) -> 
 /// What the launchers of the dispatch `record` are named after, for a cleanup to find them. A
 /// relaunch may record another pane, so for one pane it is the branch, and the worktree.
 pub(super) fn launcher_key(record: &Dispatch) -> String {
-    let host = match () {
-        () if rex::names_pane(&record.session) => "rex",
-        () if herdr_pane::names_pane(&record.session) => "herdr",
-        () => return record.session.clone(),
+    let host = if rex::names_pane(&record.session) {
+        "rex"
+    } else if herdr_pane::names_pane(&record.session) {
+        "herdr"
+    } else {
+        return record.session.clone();
     };
     format!(
         "{host}-pane:{}-{}",

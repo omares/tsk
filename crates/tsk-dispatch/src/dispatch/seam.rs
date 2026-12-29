@@ -654,9 +654,10 @@ pub trait DispatchHost {
     /// The pause before cleanup checks a worktree again that files still in use blocked: a
     /// closed workspace's agent may take a moment to exit.
     fn wait_before_retry(&mut self) {}
-    /// Whether the workspace of task `number`'s dispatch, `record`, holds another task's agent by now.
-    /// It then stays open, so the host cannot remove the worktree with it.
-    fn holds_other_agents(&mut self, _record: &Dispatch, _number: u64) -> Result<bool, String> {
+    /// Whether the workspace of task `number`'s dispatch, `record`, holds more than the task: its agent
+    /// opened as one pane of it, or another task's did since. It then stays open, so the host cannot
+    /// remove the worktree with it.
+    fn shares_workspace(&mut self, _record: &Dispatch, _number: u64) -> Result<bool, String> {
         Ok(false)
     }
     /// Close the workspace of task `number`'s dispatch, `record`. Rex needs the task to

@@ -19,8 +19,8 @@ use super::git::system_remove_git_worktree;
 use super::herdr::{
     created_worktree_from_value, herdr_agent_pane, herdr_agent_pane_labelled, herdr_close_pane,
     herdr_json, herdr_label_pane_with, herdr_missing_builder_pane, herdr_only_side_panes,
-    herdr_pane_is_shell, herdr_pane_list, herdr_review_pane_entry, herdr_review_pane_state,
-    herdr_split_right, herdr_string, pane_agent_outcome, pane_anchor_of, prompt_outcome,
+    herdr_pane_agent, herdr_pane_is_shell, herdr_pane_list, herdr_review_pane_entry,
+    herdr_review_pane_state, herdr_split_right, herdr_string, pane_anchor_of, prompt_outcome,
     rename_outcome, HERDR_CALL_TIMEOUT, HERDR_LABEL_TIMEOUT, HERDR_WORKTREE_TIMEOUT,
 };
 use super::SystemDispatchHost;
@@ -155,11 +155,7 @@ impl SystemDispatchHost {
         agent: &str,
         worktree: &Path,
     ) -> Result<(String, String), String> {
-        // Held until the pane is open: the next one of the set opens beside it.
-        let mut last = self
-            .last_split
-            .as_ref()
-            .map(|last| last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let mut last = self.lock_last_split();
         let beside = last.as_deref().and_then(Option::as_deref);
         let opened = herdr_pane::open(&self.herdr, &self.herdr_here, beside, agent, worktree)?;
         if let Some(last) = last.as_deref_mut() {
@@ -168,16 +164,23 @@ impl SystemDispatchHost {
         Ok(opened)
     }
 
-    /// The panes of other tasks in the Herdr workspace that `record` has for itself.
-    pub(super) fn neighbours_of(
+    /// The pane that the last split of the batch opened. Hold it until the next one is open, which goes
+    /// beside that.
+    fn lock_last_split(&self) -> Option<std::sync::MutexGuard<'_, Option<String>>> {
+        let last = self.last_split.as_ref()?;
+        Some(last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    pub(super) fn shares_workspace_impl(
         &self,
         record: &Dispatch,
         number: u64,
-    ) -> Result<Vec<String>, String> {
-        match self.rex() || herdr_pane::names_pane(&record.session) {
-            true => Ok(Vec::new()),
-            false => herdr_pane::neighbours(&self.herdr, &record.session, number),
+    ) -> Result<bool, String> {
+        if self.rex() {
+            return Ok(rex::names_pane(&record.session));
         }
+        Ok(herdr_pane::names_pane(&record.session)
+            || herdr_pane::has_neighbours(&self.herdr, &record.session, number)?)
     }
 
     pub(super) fn open_agent_session_impl(
@@ -200,12 +203,10 @@ impl SystemDispatchHost {
             },
             false => self.rex_here.clone(),
         };
-        // Held until the pane is open: the next one of the set opens beside it.
-        let mut last = self
-            .last_split
-            .as_ref()
-            .filter(|_| placement == AgentPlacement::Split)
-            .map(|last| last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let mut last = match placement {
+            AgentPlacement::Split => self.lock_last_split(),
+            AgentPlacement::Tab | AgentPlacement::Minimized => None,
+        };
         let beside = last.as_deref().cloned().flatten();
         if let Some(block) = beside.filter(|block| rex::is_open(&self.rex, block)) {
             here.block = Some(block);
@@ -321,13 +322,7 @@ impl SystemDispatchHost {
         if self.rex() {
             return rex::agent_block(&self.rex, workspace_id, None, None);
         }
-        if herdr_pane::names_pane(workspace_id) {
-            let found = herdr_pane::find(&self.herdr, workspace_id, Wanted::default());
-            return found.map(|(pane, _)| pane);
-        }
-        let list = herdr_pane_list(&self.herdr, workspace_id)?;
-        herdr_agent_pane(&list, None)
-            .ok_or_else(|| herdr_missing_builder_pane(&list, workspace_id, None))
+        self.herdr_agent(workspace_id, Wanted::default())
     }
 
     pub(super) fn reusable_pane_impl(
@@ -339,16 +334,12 @@ impl SystemDispatchHost {
         if self.rex() {
             return rex::reusable_pane(&self.rex, workspace_id, Some(agent), worktree);
         }
-        if herdr_pane::names_pane(workspace_id) {
-            let wanted = Wanted {
-                agent: Some(agent),
-                worktree: Some(worktree),
-                ..Wanted::default()
-            };
-            let found = herdr_pane::find(&self.herdr, workspace_id, wanted);
-            return found.map(|(pane, _)| Reuse::Type(pane));
-        }
-        self.agent_pane_impl(workspace_id, agent).map(Reuse::Type)
+        let wanted = Wanted {
+            agent: Some(agent),
+            worktree: Some(worktree),
+            ..Wanted::default()
+        };
+        self.herdr_agent(workspace_id, wanted).map(Reuse::Type)
     }
 
     pub(super) fn replace_agent_pane_impl(
@@ -385,16 +376,22 @@ impl SystemDispatchHost {
         if self.rex() {
             return rex::agent_block(&self.rex, workspace_id, Some(agent), None);
         }
-        if herdr_pane::names_pane(workspace_id) {
-            let wanted = Wanted {
-                agent: Some(agent),
-                ..Wanted::default()
-            };
-            return herdr_pane::find(&self.herdr, workspace_id, wanted).map(|(pane, _)| pane);
+        let wanted = Wanted {
+            agent: Some(agent),
+            ..Wanted::default()
+        };
+        self.herdr_agent(workspace_id, wanted)
+    }
+
+    /// The pane of the agent `wanted` in Herdr: one that shares its workspace, or the one a workspace
+    /// of its own is for.
+    fn herdr_agent(&self, session: &str, wanted: Wanted<'_>) -> Result<String, RootPaneError> {
+        if herdr_pane::names_pane(session) {
+            return herdr_pane::find(&self.herdr, session, wanted).map(|(pane, _)| pane);
         }
-        let list = herdr_pane_list(&self.herdr, workspace_id)?;
-        herdr_agent_pane(&list, Some(agent))
-            .ok_or_else(|| herdr_missing_builder_pane(&list, workspace_id, Some(agent)))
+        let list = herdr_pane_list(&self.herdr, session)?;
+        herdr_agent_pane(&list, wanted.agent)
+            .ok_or_else(|| herdr_missing_builder_pane(&list, session, wanted.agent))
     }
 
     pub(super) fn find_agent_impl(
@@ -611,12 +608,7 @@ impl SystemDispatchHost {
         if self.rex() {
             return rex::pane_agent(&self.rex, pane_id);
         }
-        let output = crate::process::output(
-            Command::new(&self.herdr).args(["agent", "get", pane_id]),
-            "herdr",
-            HERDR_CALL_TIMEOUT,
-        )?;
-        pane_agent_outcome(output.status.success(), &output.stdout, &output.stderr)
+        herdr_pane_agent(&self.herdr, pane_id)
     }
 
     pub(super) fn prompt_named_impl(
@@ -670,20 +662,17 @@ impl SystemDispatchHost {
         number: u64,
         closing: rex::Closing,
     ) -> Result<WorkspaceClosed, String> {
+        let task = (number, Path::new(&record.worktree));
         if self.rex() {
-            let task = (number, Path::new(&record.worktree));
             return rex::close_workspace(&self.rex, &self.rex_here, &record.session, task, closing);
         }
-        let task = (number, Path::new(&record.worktree));
         if herdr_pane::names_pane(&record.session) {
             return herdr_pane::close(&self.herdr, &record.session, task, closing);
         }
-        let others = self.neighbours_of(record, number)?;
-        if !others.is_empty() {
-            let here = &self.herdr_here;
-            return herdr_pane::close_beside(&self.herdr, here, &record.session, task, &others);
+        match herdr_pane::close_beside(&self.herdr, &self.herdr_here, &record.session, task)? {
+            Some(closed) => Ok(closed),
+            None => self.close_workspace_impl(&record.session),
         }
-        self.close_workspace_impl(&record.session)
     }
 
     pub(super) fn close_left_reviewers_impl(

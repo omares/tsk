@@ -5,17 +5,15 @@
 //! never closed for it, and a list of its panes without the agent's says that the agent is gone.
 
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
 use super::{
-    reply::path_within,
     review::is_review_of,
     rex::{self, Closing},
     system::herdr::{
-        herdr_close_pane, herdr_label_pane_with, herdr_pane_list, herdr_split_right,
-        pane_agent_outcome, HERDR_CALL_TIMEOUT, HERDR_LABEL_TIMEOUT,
+        herdr_close_pane, herdr_label_pane_with, herdr_pane_agent, herdr_pane_list,
+        herdr_split_right, HERDR_LABEL_TIMEOUT,
     },
     PaneAgent, RootPaneError, WorkspaceClosed,
 };
@@ -79,10 +77,8 @@ struct Pane<'a> {
 
 impl Pane<'_> {
     fn runs_in(&self, worktree: &Path) -> bool {
-        self.cwds.into_iter().flatten().any(|cwd| {
-            // A worktree that is gone resolves nowhere: its path is all there is to compare.
-            Path::new(cwd).starts_with(worktree) || path_within(Path::new(cwd), worktree)
-        })
+        let mut cwds = self.cwds.into_iter().flatten();
+        cwds.any(|cwd| rex::is_in(Path::new(cwd), worktree))
     }
 
     fn is_review_of(&self, number: u64) -> bool {
@@ -179,12 +175,7 @@ fn agent_pane<'a>(
     let Some(pane) = renamed else {
         return Ok(None);
     };
-    let output = crate::process::output(
-        Command::new(program).args(["agent", "get", pane.id]),
-        "herdr",
-        HERDR_CALL_TIMEOUT,
-    )?;
-    let agent = pane_agent_outcome(output.status.success(), &output.stdout, &output.stderr)?;
+    let agent = herdr_pane_agent(program, pane.id)?;
     let is_it = matches!(agent, PaneAgent::Present { name: Some(name) } if is_named(&name));
     Ok(is_it.then_some(pane))
 }
@@ -329,42 +320,46 @@ fn close_pane(program: &Path, workspace: &str, pane: &str) -> Result<bool, Strin
     }
 }
 
-/// The names of the panes in the workspace of task `number` that are for another task: its agent
-/// dispatched one from there with `placement = "split"`, or a board that runs there did.
-pub(super) fn neighbours(
-    program: &Path,
-    workspace: &str,
-    number: u64,
-) -> Result<Vec<String>, String> {
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(Vec::new());
-    };
-    let number = number.to_string();
+/// The names of the `panes` that are for another task than `number`: its agent, or a board that runs
+/// there, dispatched one from there with `placement = "split"`.
+fn neighbours(panes: &[Pane], number: &str) -> Vec<String> {
     let other = |pane: &Pane| {
         let label = pane.label?;
-        let task = rex::labelled_task(label)?;
-        (task != number).then(|| label.to_string())
+        (rex::labelled_task(label)? != number).then(|| label.to_string())
     };
-    Ok(panes(&list)?.iter().filter_map(other).collect())
+    panes.iter().filter_map(other).collect()
 }
 
-/// Close what is the task's in a workspace of its own that `neighbours` share now, and leave the
-/// workspace: its named panes, and any other in its worktree but the one that tsk runs in.
+/// Whether the `workspace` of task `number` holds a pane of another one.
+pub(super) fn has_neighbours(program: &Path, workspace: &str, number: u64) -> Result<bool, String> {
+    let Some(list) = listed(program, workspace)? else {
+        return Ok(false);
+    };
+    Ok(!neighbours(&panes(&list)?, &number.to_string()).is_empty())
+}
+
+/// Close what is the task's in a workspace of its own that another task's panes share by now, and
+/// leave the workspace: its named panes, and any other in its worktree but the one that tsk runs in.
+/// `None`, with nothing closed, when no other task has a pane there.
 pub(super) fn close_beside(
     program: &Path,
     here: &HerdrHere,
     workspace: &str,
     (number, worktree): (u64, &Path),
-    neighbours: &[String],
-) -> Result<WorkspaceClosed, String> {
-    let mut done = WorkspaceClosed::default();
+) -> Result<Option<WorkspaceClosed>, String> {
     let Some(list) = listed(program, workspace)? else {
-        return Ok(done);
+        return Ok(None);
     };
-    let digits = number.to_string();
-    for pane in panes(&list)? {
+    let panes = panes(&list)?;
+    let number = number.to_string();
+    let others = neighbours(&panes, &number);
+    if others.is_empty() {
+        return Ok(None);
+    }
+    let mut done = WorkspaceClosed::default();
+    for pane in panes {
         let ours = match pane.label.and_then(rex::labelled_task) {
-            Some(task) => task == digits,
+            Some(task) => task == number,
             None => pane.runs_in(worktree) && here.pane.as_deref() != Some(pane.id),
         };
         if ours {
@@ -373,7 +368,7 @@ pub(super) fn close_beside(
     }
     done.left = Some(format!(
         "herdr workspace {workspace} stays open: it holds {}",
-        neighbours.join(", ")
+        others.join(", ")
     ));
-    Ok(done)
+    Ok(Some(done))
 }

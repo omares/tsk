@@ -161,7 +161,7 @@ capability_view! {
     ) -> Result<CreatedWorktree, String>;
     fn remove_host_worktree(&mut self, _workspace_id: &str) -> Result<(), String>;
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<WorkspaceClosed, String>;
-    fn holds_other_agents(&mut self, _record: &Dispatch, _number: u64) -> Result<bool, String>;
+    fn shares_workspace(&mut self, _record: &Dispatch, _number: u64) -> Result<bool, String>;
     fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<WorkspaceClosed, String>;
     fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<Option<String>, String>;
     fn placement(&self, _wanted: AgentPlacement) -> AgentPlacement;
