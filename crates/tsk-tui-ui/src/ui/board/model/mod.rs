@@ -334,6 +334,8 @@ pub struct BoardModel {
     pub(super) review_launch: SharedReviewLaunch,
     pub(super) diff: SharedDiff,
     pub(super) focus: SharedFocus,
+    /// When a card was last answered with `y`, which is also the key that goes to an agent.
+    pub(super) card_answered: Option<std::time::Instant>,
     /// A `ctrl+d` waiting on its cleanup card's inspections, which run off the event loop.
     pub(super) cleanup_check: Option<CleanupCheck>,
     /// Inspections that landed, for the `ctrl+d` they ran for to open its card from, once.
@@ -454,6 +456,7 @@ impl BoardModel {
             review_launch: SharedReviewLaunch::default(),
             diff: SharedDiff::default(),
             focus: SharedFocus::default(),
+            card_answered: None,
             cleanup_check: None,
             landed_inspections: None,
             right_seat: None,

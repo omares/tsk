@@ -314,7 +314,7 @@ pub fn focus_help() -> CliOutput {
         examples: vec!["tsk focus T12".into()],
         refusals: vec![
             "unknown-task, soft-deleted-task, not-dispatched, already-cleaned".into(),
-            "other-machine, unsupported-host, no-host, agent-gone, host-failed".into(),
+            "other-machine, unsupported-host, other-host, no-host, agent-gone, host-failed".into(),
         ],
         exit: format!(
             "{} (code store-error)",

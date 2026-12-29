@@ -25,14 +25,7 @@ fn press(
 
 #[test]
 fn y_goes_to_the_agent_from_the_board_and_the_page_and_saves_nothing() {
-    let temp = Temp::new("focus", &[]);
-    let (mut domain, mut model, ids) = board(&temp, &["look at me"]);
-    domain
-        .record_dispatch(ids[0], record_in(AgentHost::Rex))
-        .expect("record");
-    temp.store.reload_merge_save(&mut domain).expect("save");
-    model.sync_from_domain(&domain);
-    select(&mut domain, &mut model, ids[0]);
+    let (temp, mut domain, mut model) = dispatched_board("focus");
     let mut host = fake_host(&temp);
     host.agent = Some(true);
     let before = std::fs::read(temp.dir.join("tsk.json")).expect("store");
@@ -109,4 +102,79 @@ fn the_palette_offers_the_agent_only_while_its_dispatch_lives() {
         .expect("clean");
     model.sync_from_domain(&domain);
     assert_eq!(offered(&model), None);
+}
+
+/// T1 with a Rex dispatch, selected on a saved board.
+fn dispatched_board(label: &str) -> (Temp, DomainState, BoardModel) {
+    let temp = Temp::new(label, &["builder"]);
+    let (mut domain, mut model, ids) = assigned_board(&temp, &["look at me"]);
+    domain
+        .record_dispatch(ids[0], record_in(AgentHost::Rex))
+        .expect("record");
+    temp.store.reload_merge_save(&mut domain).expect("save");
+    model.sync_from_domain(&domain);
+    select(&mut domain, &mut model, ids[0]);
+    (temp, domain, model)
+}
+
+#[test]
+fn an_agent_on_its_way_to_the_front_holds_off_another_and_lands_on_a_wake() {
+    let (temp, mut domain, mut model) = dispatched_board("focus-held");
+    let mut host = fake_host(&temp);
+    let pane = "session:s/window:w:p1";
+    host.agent = Some(true);
+    host.names.insert(pane.into(), "t1-builder".into());
+    host.held_focus = Some(Vec::new());
+    let y = KeyCode::Char('y');
+    press(&temp, &mut domain, &mut model, &mut host, y);
+    assert_eq!(model.message(), Some("going to T1's agent…"));
+    press(&temp, &mut domain, &mut model, &mut host, y);
+    assert_eq!(model.message(), Some("already on the way to an agent"));
+
+    let held = host.held_focus.take().expect("held");
+    let [(job, request)] = held.as_slice() else {
+        panic!("one waits: {held:?}");
+    };
+    job.finish(dispatch::focus_agent_with_host(request, &mut host));
+    board_background_step(
+        &temp.store,
+        &mut domain,
+        &mut model,
+        &mut SaveRecovery::new(),
+        HostKind::Rex,
+        &mut host,
+        &mut |_| {},
+    )
+    .expect("background step");
+    assert_eq!(model.message(), Some("went to T1's agent"));
+    press(&temp, &mut domain, &mut model, &mut host, y);
+    assert_eq!(host.focused, [pane; 2]);
+}
+
+#[test]
+fn a_double_tap_of_a_cards_y_stays_on_the_board() {
+    let (temp, mut domain, mut model) = dispatched_board("focus-double");
+    let mut host = fake_host(&temp);
+    host.agent = Some(true);
+    for answer in [
+        BoardIntent::ConfirmDispatch,
+        BoardIntent::ConfirmCleanup,
+        BoardIntent::LaunchUnarchive,
+    ] {
+        handle_on(
+            HostKind::Rex,
+            &temp,
+            &mut domain,
+            &mut model,
+            answer,
+            &mut host,
+        );
+        let before = host.focused.len();
+        let y = KeyCode::Char('y');
+        press(&temp, &mut domain, &mut model, &mut host, y);
+        assert_eq!(host.focused.len(), before);
+        model.note_card_answered(std::time::Instant::now() - crate::ui::board::CARD_ENTER_GUARD);
+        press(&temp, &mut domain, &mut model, &mut host, y);
+        assert_eq!(host.focused.len(), before + 1);
+    }
 }

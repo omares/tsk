@@ -239,11 +239,11 @@ When nothing opens, the status row says why, such as `T12 has no dispatch, so no
 
 ## Go to the agent
 
-In Rex, press `y` on the board or the task page, or run **go to agent** from the palette, to go to the pane the task's agent runs in. In a terminal, use [`tsk focus T12`](/docs/cli/#focus).
+In Rex, press `y` on the board or the task page to go to the pane the task's agent runs in. The palette has it as **go to agent**. In a terminal, use [`tsk focus T12`](/docs/cli/#focus).
 
 - The task needs a [dispatch](/docs/dispatch/#dispatch) on this machine whose agent is still running. Its status does not matter.
 - It works after you moved the agent's tab, also to another session.
-- For an agent in another session, tsk asks the Rex app to show that session. The app does so only with its Remote Control setting on. Without it the status row tells you to switch.
+- For an agent in another session, tsk asks the Rex app that shows your board to show that session. When no app does, or when two apps show your board, the status row tells you to switch.
 - With tasks marked, `y` goes to the agent of the task under the cursor.
 - Agents in Herdr cannot be reached this way.
 

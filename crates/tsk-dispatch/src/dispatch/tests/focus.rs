@@ -32,7 +32,7 @@ impl TempDir {
     /// tsk in the Rex block `block:b`, which `session` holds.
     fn host(&self, session: &str) -> SystemDispatchHost {
         let found = format!(
-            r#"{{"results":[{{"query":"block:b","status":"resolved","target":{{"kind":"block","block_id":"block:b","session_id":"{session}"}}}}]}}"#
+            r#"{{"results":[{{"query":"block:b","status":"resolved","target":{{"kind":"block","block_id":"block:b","session_id":"{session}","window_id":"window:w"}}}}]}}"#
         );
         fs::write(self.0.join("resolve.json"), found).expect("resolve");
         SystemDispatchHost::in_state_dir(self.0.join("state"))
@@ -42,6 +42,11 @@ impl TempDir {
                 block: Some("block:b".into()),
                 session: None,
             })
+    }
+
+    fn clients(&self, clients: &[&str]) {
+        let listed = format!(r#"{{"clients":[{}]}}"#, clients.join(","));
+        fs::write(self.0.join("clients.json"), listed).expect("clients");
     }
 
     fn calls(&self, containing: &str) -> Vec<String> {
@@ -132,9 +137,14 @@ fn what_the_task_alone_rules_out_asks_no_host() {
     for kind in [HostKind::Herdr, HostKind::Rex, HostKind::Standalone] {
         assert_eq!(refuse(&herdr, kind), FocusError::HerdrDispatch);
     }
-    for kind in [HostKind::Herdr, HostKind::Standalone] {
-        assert_eq!(refuse(&task(rex()), kind), FocusError::NotInRex);
-    }
+    let refused = refuse(&task(rex()), HostKind::Standalone);
+    assert_eq!(refused, FocusError::NotInRex);
+    let refused = refuse(&task(rex()), HostKind::Herdr);
+    assert_eq!(refused, FocusError::OtherHost);
+    assert_eq!(
+        refused.message("T1"),
+        "dispatched in Rex; go to its agent from Rex"
+    );
 }
 
 #[test]
@@ -156,15 +166,64 @@ fn an_agent_in_another_session_is_shown_by_the_app_or_said_to_be_there() {
     let temp = TempDir::new();
     rex_stub(&temp.0, "t1-builder");
     let mut host = temp.host("session:board");
-    let focus = focus_agent_with_host(&request(), &mut host).expect("focused");
-    assert_eq!(focus, PaneFocus::Shown);
-    let selected = temp.calls("session.select");
-    assert_eq!(selected, ["do session.select session_id=session:stub"]);
+    let mut go = || focus_agent_with_host(&request(), &mut host).expect("focused");
+    let other = r#"{"client_id":"client:other","info":{"kind":"app"},"connection_state":"connected","session_ids":["session:x"]}"#;
+    let stale = r#"{"client_id":"client:stale","info":{"kind":"app"},"connection_state":"disconnected","session_ids":["session:board"]}"#;
+    let cli = r#"{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected","session_ids":["session:board"]}"#;
+    let app = r#"{"client_id":"client:app","info":{"kind":"app"},"connection_state":"connected","session_ids":["session:board"]}"#;
+    temp.clients(&[other, stale, cli, app]);
+    assert_eq!(go(), PaneFocus::Shown);
+    let asked = "do session.select session_id=session:stub window_id=window:w -C client:app";
+    assert_eq!(temp.calls("session.select"), [asked]);
 
+    // No app that shows tsk, or two of them: none is asked.
+    for clients in [&[other, stale, cli][..], &[app, app]] {
+        temp.clients(clients);
+        assert_eq!(go(), PaneFocus::OtherSession);
+    }
+    assert_eq!(temp.calls("session.select").len(), 1);
+
+    temp.clients(&[app]);
     fs::write(temp.0.join("select-fails"), "").expect("flag");
+    assert_eq!(go(), PaneFocus::OtherSession);
+}
+
+#[test]
+fn a_session_rex_cannot_name_is_not_taken_for_another_one() {
+    let temp = TempDir::new();
+    rex_stub(&temp.0, "t1-builder");
+    let mut host = temp.host("session:stub");
+    fs::write(temp.0.join("resolve.json"), "{}").expect("resolve");
     let focus = focus_agent_with_host(&request(), &mut host).expect("focused");
-    assert_eq!(focus, PaneFocus::OtherSession);
-    assert!(focus.message(1).chars().count() < 78);
+    assert_eq!(focus, PaneFocus::Unknown);
+    assert_eq!(temp.calls("session.focus_block").len(), 1);
+    assert!(temp.calls("session.select").is_empty());
+}
+
+#[test]
+fn what_is_said_fits_one_row() {
+    for focus in [
+        PaneFocus::Shown,
+        PaneFocus::OtherSession,
+        PaneFocus::Unknown,
+    ] {
+        assert!(focus.message(1234).chars().count() < 80, "{focus:?}");
+    }
+}
+
+#[test]
+fn a_tab_that_runs_something_under_another_label_says_so_and_not_how_to_relaunch() {
+    let temp = TempDir::new();
+    rex_stub(&temp.0, "mine");
+    rex_reports(&temp.0, &[], "claude", None);
+    let mut host = temp.host("session:stub");
+    let refused = focus_agent_with_host(&request(), &mut host).expect_err("refused");
+    assert_eq!(refused.code(), "host-failed");
+    assert_eq!(
+        refused.message("T1"),
+        "no pane is labelled as T1's agent, but its tab runs claude"
+    );
+    assert!(temp.calls("session.focus_block").is_empty());
 }
 
 #[test]

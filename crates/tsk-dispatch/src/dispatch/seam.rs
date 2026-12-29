@@ -19,7 +19,7 @@ use super::{
     },
     diff::{open_diff_with_host, DiffJob, DiffRequest},
     exec::ExecutionRouter,
-    focus::{focus_agent_with_host, FocusJob, FocusRequest, PaneFocus},
+    focus::{focus_agent_with_host, FocusError, FocusJob, FocusRequest, PaneFocus},
     launch::launch_bulk_job,
     launcher::unwritten_launcher,
     pr,
@@ -800,6 +800,14 @@ pub trait DispatchHost {
         let job = DiffJob::default();
         job.finish(open_diff_with_host(&request, self));
         job
+    }
+    /// [`Self::find_agent`], with what going to the agent has to say when it is not found.
+    fn agent_to_focus(
+        &mut self,
+        workspace_id: &str,
+        agent: Option<&str>,
+    ) -> Result<FoundAgent, FocusError> {
+        Ok(self.find_agent(workspace_id, agent)?)
     }
     /// Focus `pane`, and show it to the person where the host can.
     fn focus_pane(&mut self, _pane: &str) -> Result<PaneFocus, String> {

@@ -929,7 +929,7 @@ tsk focus <task> [--state-dir <dir>]
 
 - Output is `went to T12's agent`. Nothing on the task changes.
 - When the agent is in another Rex session that the app did not show, the output says to switch to it, exit 0.
-- An agent that runs in Herdr refuses with `unsupported-host`, and a terminal outside Rex with `no-host`.
+- An agent that runs in Herdr refuses with `unsupported-host`. For one in Rex, a Herdr pane refuses with `other-host`, and a terminal outside both with `no-host`.
 
 **Refusals:** codes and exits in the [exit contract](#exit-contract).
 
@@ -1441,13 +1441,13 @@ A refusal prints `tsk <command>: <code>: <message>` on stderr, such as `tsk stat
 | `dispatch` | `unknown-task`, `soft-deleted-task`, `done-task`, `archived-task`, `no-assignee`, `assignee-not-agent`, `unknown-agent`, `agent-config`, `already-dispatched`, `other-host`, `no-host`, `other-environment`, `ambiguous-environment`, `needs-git-project`, `unknown-base`, `no-default-base`, `host-failed`, `unsafe-state-dir`; on Windows `unsupported-platform`; for another machine the codes [below](#codes-about-other-machines) |
 | `clean` | `unknown-task`, `not-dispatched`, `already-cleaned`, `dirty-worktree`, `worktree-mismatch`, `other-host`, `host-failed`, `removal-timed-out`, `partly-removed`. Windows: `files-in-use`, `path-too-long`. With `--merge`: `gh-unavailable`, `no-pr`, `pr-not-open`, `pr-base-mismatch`, `merge-failed`, `merge-config` |
 | `diff` | `unknown-task`, `soft-deleted-task`, `not-dispatched`, `already-cleaned`, `other-machine`, `worktree-missing`, `no-base-commit`, `no-base`, `no-diff-command`, `diff-config`, `program-not-found`, `diff-failed` |
-| `focus` | `unknown-task`, `soft-deleted-task`, `not-dispatched`, `already-cleaned`, `other-machine`, `unsupported-host`, `no-host`, `agent-gone`, `host-failed` |
+| `focus` | `unknown-task`, `soft-deleted-task`, `not-dispatched`, `already-cleaned`, `other-machine`, `unsupported-host`, `other-host`, `no-host`, `agent-gone`, `host-failed` |
 | `archive`, `unarchive` | `unknown-task`, `soft-deleted-task` |
 | `project title` | `unknown-project`, `title-taken`, `invalid-title` |
 | `project link`, `project add` | [On this machine](#on-this-machine) |
 | `approve`, `serve`, `join`, `sync`, `runner` | Their own tables: [approve](#approve), [serve](#serve), [join](#join), [sync](#sync), [runner](#runner) |
 
-On Home, `project archive`, `project unarchive`, `trash`, `backup`, and `restore` refuse with a message only: `tsk <command>: <message>`, exit 1. A store that cannot be read or written exits 3 from `project`, `trash`, and `restore`. `dispatch`, `clean`, and `diff` print `store-error` as the code of an exit 3.
+On Home, `project archive`, `project unarchive`, `trash`, `backup`, and `restore` refuse with a message only: `tsk <command>: <message>`, exit 1. A store that cannot be read or written exits 3 from `project`, `trash`, and `restore`. `dispatch`, `clean`, `diff`, and `focus` print `store-error` as the code of an exit 3.
 
 Every command that reads tasks exits 3 when `tsk.json` is missing but its last copy is there. [Recover it](/docs/storage/#a-missing-tskjson) before retrying.
 

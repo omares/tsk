@@ -6,7 +6,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use tsk_tui::domain::{AgentHost, Dispatch, DomainState, ProvenanceOrigin, TaskScope};
+use tsk_tui::domain::{
+    AgentHost, CleanupOutcome, Dispatch, DomainState, EnvId, ProvenanceOrigin, TaskScope,
+};
 use tsk_tui::store::TaskStore;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -14,7 +16,8 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 struct World(PathBuf);
 
 impl World {
-    /// T1, whose agent runs in the stand-in Rex, T2 in Herdr, and T3, which never was dispatched.
+    /// T1, whose agent runs in the stand-in Rex, T2 in Herdr, T3, which never was dispatched, T4
+    /// on another machine, and T5, cleaned up.
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
             "tsk-cli-focus-{}-{}",
@@ -39,7 +42,8 @@ impl World {
             fs::write(dir.join(format!("{file}.json")), content).expect("answer");
         }
         let mut state = DomainState::new();
-        for host in [Some(AgentHost::Rex), Some(AgentHost::Herdr), None] {
+        let (rex, herdr) = (Some(AgentHost::Rex), Some(AgentHost::Herdr));
+        for (number, host) in (1..).zip([rex, herdr, None, rex, rex]) {
             let id = state
                 .create_assigned(
                     "Look at me",
@@ -63,10 +67,15 @@ impl World {
                 session: "session:stub/window:w".into(),
                 at: SystemTime::UNIX_EPOCH,
                 cleaned: false,
-                env: None,
+                env: (number == 4).then(|| EnvId::of_device(uuid::Uuid::nil())),
                 operation_id: None,
             };
             state.record_dispatch(id, record).expect("record");
+            if number == 5 {
+                state
+                    .record_dispatch_cleaned(id, CleanupOutcome::Removed)
+                    .expect("clean");
+            }
         }
         TaskStore::new(dir.join("state"))
             .reload_merge_save(&mut state)
@@ -133,7 +142,26 @@ fn each_refusal_has_its_code() {
     refused(&["focus", "T3"], rex, 1, "not-dispatched: T3");
     refused(&["focus", "T2"], rex, 1, "unsupported-host: T2");
     refused(&["focus", "T1"], None, 1, "no-host: T1");
+    refused(&["focus", "T4"], rex, 1, "other-machine: T4");
+    refused(&["focus", "T5"], rex, 1, "already-cleaned: T5");
     let exited = r#"{"last_exit":{"code":1},"child":null,"foreground":null}"#;
     fs::write(world.0.join("process.json"), exited).expect("process");
     refused(&["focus", "T1"], rex, 1, "agent-gone: T1");
+    fs::write(world.0.join("blocks.json"), "{}").expect("blocks");
+    refused(&["focus", "T1"], rex, 1, "host-failed: ");
+    fs::write(world.0.join("state/tsk.json"), "{").expect("tear");
+    refused(&["focus", "T1"], rex, 3, "store-error: ");
+}
+
+#[test]
+fn an_agent_in_a_session_the_app_did_not_show_is_no_failure() {
+    let world = World::new();
+    let (code, stdout, stderr) = world.run(&["focus", "T1"], Some("session:other"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "T1's agent is in another Rex session: switch to that session\n"
+    );
+    let calls = fs::read_to_string(world.0.join("rex.log")).expect("log");
+    assert!(calls.contains("api call session.focus_block"), "{calls}");
 }

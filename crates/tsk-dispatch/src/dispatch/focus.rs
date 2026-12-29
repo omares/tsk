@@ -2,7 +2,12 @@
 
 use crate::domain::{AgentHost, Task};
 
-use super::{job::Job, naming::agent_name, DispatchHost, HostKind, PaneAgent, RootPaneError};
+use super::{
+    job::Job,
+    naming::agent_name,
+    route::{other_host, owned_elsewhere},
+    DispatchHost, HostKind, PaneAgent, RootPaneError,
+};
 
 /// Why a joined device's board goes to no agent.
 pub const FOCUS_ELSEWHERE: &str = "go to an agent only on the board's own machine";
@@ -17,9 +22,15 @@ pub enum FocusError {
     OtherMachine,
     /// tsk knows no Herdr call that focuses an agent's pane.
     HerdrDispatch,
-    /// tsk does not run in Rex.
+    /// A Rex dispatch, asked for from another host.
+    OtherHost,
+    /// tsk runs in no host at all.
     NotInRex,
     AgentGone,
+    /// No pane is labelled as the agent's, but its tab runs `process`, which may be the agent.
+    Unlabelled {
+        process: String,
+    },
     Host(String),
     Store(String),
 }
@@ -34,9 +45,10 @@ impl FocusError {
             Self::Cleaned => "already-cleaned",
             Self::OtherMachine => "other-machine",
             Self::HerdrDispatch => "unsupported-host",
+            Self::OtherHost => "other-host",
             Self::NotInRex => "no-host",
             Self::AgentGone => "agent-gone",
-            Self::Host(_) => "host-failed",
+            Self::Unlabelled { .. } | Self::Host(_) => "host-failed",
             Self::Store(_) => "store-error",
         }
     }
@@ -52,9 +64,22 @@ impl FocusError {
             Self::HerdrDispatch => {
                 format!("{task}'s agent is in Herdr: tsk goes to agents in Rex only")
             }
+            Self::OtherHost => other_host(AgentHost::Rex, "go to its agent"),
             Self::NotInRex => format!("{task}'s agent is in Rex: go to it from a Rex pane"),
             Self::AgentGone => format!("{task}'s agent is not running"),
+            Self::Unlabelled { process } => {
+                format!("no pane is labelled as {task}'s agent, but its tab runs {process}")
+            }
             Self::Host(reason) | Self::Store(reason) => reason.clone(),
+        }
+    }
+}
+
+impl From<RootPaneError> for FocusError {
+    fn from(error: RootPaneError) -> Self {
+        match error {
+            RootPaneError::WorkspaceGone(_) => Self::AgentGone,
+            RootPaneError::Failed(reason) => Self::Host(reason),
         }
     }
 }
@@ -85,7 +110,10 @@ impl FocusRequest {
         if record.host == AgentHost::Herdr {
             return Err(FocusError::HerdrDispatch);
         }
-        if host_kind != HostKind::Rex {
+        if owned_elsewhere(record, host_kind) {
+            return Err(FocusError::OtherHost);
+        }
+        if !host_kind.is_hosted() {
             return Err(FocusError::NotInRex);
         }
         let number = task.number.ok_or(FocusError::NotDispatched)?;
@@ -104,6 +132,8 @@ pub enum PaneFocus {
     Shown,
     /// It has the focus in another session, which the host's app did not bring to the front.
     OtherSession,
+    /// It has the focus, but the host did not say which session tsk is in.
+    Unknown,
 }
 
 impl PaneFocus {
@@ -113,6 +143,9 @@ impl PaneFocus {
             // Short enough for a status row of 80 columns.
             Self::OtherSession => {
                 format!("T{number}'s agent is in another Rex session: switch to that session")
+            }
+            Self::Unknown => {
+                format!("T{number}'s agent has the focus, but its session may not be the one shown")
             }
         }
     }
@@ -126,11 +159,11 @@ fn running_pane(
     request: &FocusRequest,
     host: &mut impl DispatchHost,
 ) -> Result<String, FocusError> {
-    match host.find_agent(&request.session, request.agent.as_deref()) {
-        Ok(found) if found.agent != PaneAgent::Absent => Ok(found.pane),
-        Ok(_) | Err(RootPaneError::WorkspaceGone(_)) => Err(FocusError::AgentGone),
-        Err(RootPaneError::Failed(reason)) => Err(FocusError::Host(reason)),
+    let found = host.agent_to_focus(&request.session, request.agent.as_deref())?;
+    if found.agent == PaneAgent::Absent {
+        return Err(FocusError::AgentGone);
     }
+    Ok(found.pane)
 }
 
 /// Find the agent's pane and focus it.
