@@ -65,6 +65,11 @@ case "$1 $2" in
         printf '%s' '{"anchor_id":"block:b","block_ids":["block:c"],"split_ids":["split:s"],"revision":2}' ;;
     block.close)
         if [ -e "$dir/close-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
+        if [ -e "$dir/close-moves" ]; then
+            rm "$dir/close-moves"
+            echo 'Error: block not found (code=not_found)' >&2
+            exit 3
+        fi
         printf '{"block_id":"block:b","revision":3}' ;;
     *) printf '{}' ;;
     esac ;;

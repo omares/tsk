@@ -75,6 +75,13 @@ pub fn is_review_label(label: &str) -> bool {
     !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && !profile.is_empty()
 }
 
+/// Whether `label` is one of a reviewer of task `number`.
+pub(super) fn is_review_of(label: &str, number: u64) -> bool {
+    let rest = label.strip_prefix(&format!("review-t{number}"));
+    is_review_label(label)
+        && rest.is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Launcher key for a reviewer launch: double-hyphen delimiter separates `session` from
 /// `reviewer` so cleanup of `session` removes its review launchers without matching `w10` when
 /// cleaning `w1`.

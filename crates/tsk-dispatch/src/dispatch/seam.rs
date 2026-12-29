@@ -219,8 +219,8 @@ pub trait DispatchHost {
     fn launched_session(&mut self, note: &LaunchNote) -> Result<Option<String>, String> {
         Ok(Some(note.record.session.clone()))
     }
-    /// The open tabs that carry `agent`'s name, on a host that launches as a command. Another
-    /// board's task can have the same number and profile.
+    /// The open tabs that carry `agent`'s name, and their panes of that name, on a host that
+    /// launches as a command. Another board's task can have the same number and profile.
     fn tabs_named(&mut self, _agent: &str) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }

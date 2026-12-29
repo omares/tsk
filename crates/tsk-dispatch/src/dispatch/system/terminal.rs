@@ -169,22 +169,33 @@ impl SystemDispatchHost {
         &mut self,
         note: &super::super::LaunchNote,
     ) -> Result<Option<String>, String> {
-        if self.rex() && note.record.session.starts_with(rex::PENDING_PREFIX) {
-            return rex::opened_tab(
-                &self.rex,
-                &note.agent,
-                Path::new(&note.record.worktree),
-                note.tabs_before.as_deref().unwrap_or_default(),
-            );
+        if self.rex() {
+            return self.launched_in_rex(note);
         }
         // The launch learned its workspace. It may have been closed since, its agent with it.
         let session = &note.record.session;
-        let open = match self.rex() {
-            true => rex::agent_block(&self.rex, session, Some(&note.agent)).map(drop),
-            false => herdr_pane_list(&self.herdr, session).map(drop),
-        };
-        match open {
-            Ok(()) => Ok(Some(session.clone())),
+        match herdr_pane_list(&self.herdr, session) {
+            Ok(_) => Ok(Some(session.clone())),
+            Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
+            Err(RootPaneError::Failed(reason)) => Err(reason),
+        }
+    }
+
+    fn launched_in_rex(&self, note: &super::super::LaunchNote) -> Result<Option<String>, String> {
+        let session = &note.record.session;
+        let worktree = Path::new(&note.record.worktree);
+        let before = note.tabs_before.as_deref().unwrap_or_default();
+        let opened_pane = || rex::opened_pane(&self.rex, &note.agent, worktree, before);
+        if session.starts_with(rex::PENDING_PREFIX) {
+            return match note.shares_tab {
+                true => opened_pane(),
+                false => rex::opened_tab(&self.rex, &note.agent, worktree, before),
+            };
+        }
+        match rex::agent_block(&self.rex, session, Some(&note.agent)) {
+            Ok(pane) => Ok(Some(rex::record_id(session, &pane))),
+            // A relaunch closes the recorded pane once the agent's new one is open.
+            Err(RootPaneError::WorkspaceGone(_)) if rex::names_pane(session) => opened_pane(),
             Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
             Err(RootPaneError::Failed(reason)) => Err(reason),
         }
@@ -192,7 +203,7 @@ impl SystemDispatchHost {
 
     pub(super) fn tabs_named_impl(&mut self, agent: &str) -> Result<Vec<String>, String> {
         match self.rex() {
-            true => rex::labelled_tabs(&self.rex, agent),
+            true => rex::labelled_places(&self.rex, agent),
             false => Ok(Vec::new()),
         }
     }

@@ -31,6 +31,7 @@ use super::{
         agent_name, approved_brief, free_branch, rendered_artifacts, rendered_steps,
         workspace_label, DispatchNames,
     },
+    rex,
     system::in_place::is_project_folder,
     AgentNaming, CreatedWorktree, DispatchError, DispatchHost, DispatchResult, HostKind,
     HostPlatform, OpenSessionError, Reuse, RootPaneError, LONG_PATHS_OFF,
@@ -572,6 +573,7 @@ pub(super) fn launch_here(
         launcher: String::new(),
         naming: None,
         tabs_before: None,
+        shares_tab: false,
         undo: None,
     };
     let mut pane_use = PaneUse::Type;
@@ -642,8 +644,12 @@ pub(super) fn launch_here(
                     Err(RootPaneError::Failed(reason)) => return Err(DispatchError::Host(reason)),
                 }
             {
+                let mut session = existing.session.clone();
                 let pane = match reuse {
-                    Reuse::Type(pane) => pane,
+                    Reuse::Type(pane) => {
+                        session = rex::record_id(&session, &pane);
+                        pane
+                    }
                     Reuse::Replace(pane) => {
                         pane_use = PaneUse::Replace;
                         pane
@@ -665,7 +671,7 @@ pub(super) fn launch_here(
                     existing.base_ref.clone(),
                     existing.base_commit.clone(),
                     existing.base_remote.clone(),
-                    existing.session.clone(),
+                    session,
                     pane,
                     Created::Nothing,
                 )
@@ -791,7 +797,8 @@ pub(super) fn launch_here(
     // Before the launch's time is taken: listing every tab may be slow, and an interrupted launch
     // is given its time from then on.
     let tabs_before = match made {
-        Created::Nothing => None,
+        // A new pane there is one to find again when the record names only the old one.
+        Created::Nothing if !rex::names_pane(&workspace_id) => None,
         // Only an interrupted launch needs the answer: without one this launch goes on.
         _ => host.tabs_named(&agent).ok(),
     };
@@ -825,6 +832,10 @@ pub(super) fn launch_here(
     };
     // A pane that is handed two lines runs them in turn; two tabs run side by side.
     let launcher = match host.launches_as_command() {
+        // The record may name another pane after this launch. A cleanup still finds it by this.
+        true if rex::names_pane(&record.session) => {
+            own_launcher(&rex::pending_id(Path::new(&record.worktree)))
+        }
         true => own_launcher(&record.session),
         false => record.session.clone(),
     };
@@ -840,6 +851,7 @@ pub(super) fn launch_here(
             name: agent.clone(),
         }),
         tabs_before,
+        shares_tab: false,
         undo: Some(undo.clone()),
     };
     let launch = run_launch(
@@ -868,7 +880,7 @@ pub(super) fn launch_here(
     );
     match launch {
         // Rex opens the tab with the launch: it replaces the provisional id. A replaced or
-        // added agent block keeps its tab, so the record's id does not change.
+        // added agent block keeps its tab, so only the id of a recorded pane changes.
         Ok(Some((session, _, tidied))) => {
             record.session = session;
             warning = join_warnings(warning, tidied);
@@ -1109,11 +1121,11 @@ fn run_launch(
             Err(LaunchFailure::from(reason))
         } else if pane_use == PaneUse::Replace {
             host.replace_agent_pane(pane_id, session.0, session.1, &command)
-                .map(|(pane, note)| (workspace_id.to_string(), pane, note))
+                .map(|(pane, note)| (rex::record_id(workspace_id, &pane), pane, note))
                 .map_err(LaunchFailure::from)
         } else if pane_use == PaneUse::Add {
             host.add_agent_pane(pane_id, session.0, session.1, &command)
-                .map(|pane| (workspace_id.to_string(), pane, None))
+                .map(|pane| (rex::record_id(workspace_id, &pane), pane, None))
                 .map_err(LaunchFailure::from)
         } else {
             host.open_agent_session(near, session.0, session.1, &command)

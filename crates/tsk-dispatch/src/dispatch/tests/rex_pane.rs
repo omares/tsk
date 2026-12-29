@@ -1,0 +1,445 @@
+//! A dispatch recorded as one Rex pane, in a tab it shares with the board or other agents.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use uuid::Uuid;
+
+use crate::agents::DiffSettings;
+use crate::domain::{Dispatch, DomainState};
+
+use super::super::*;
+use super::kit::*;
+use super::rex::{rex_block_runs, rex_dispatched, rex_layout, rex_log, rex_reports};
+
+const PANE: &str = "session:stub/block:b";
+const AGENT: &str = "t1-implementer";
+const SPLIT: &str = "session:stub/block:c";
+
+/// A task whose agent was dispatched into `block:b` of the shared tab `window:w`.
+struct Shared {
+    state: DomainState,
+    id: Uuid,
+    host: SystemDispatchHost,
+    root: PathBuf,
+    profiles_dir: PathBuf,
+    profiles: crate::agents::AgentProfiles,
+}
+
+impl Shared {
+    fn new(name: &str) -> Self {
+        let (profiles_dir, profiles) = profiles();
+        let (mut state, id, host, root, _) = rex_dispatched(name, &profiles);
+        let record = state.get(id).unwrap().dispatch.clone().unwrap();
+        let record = Dispatch {
+            session: PANE.into(),
+            ..record
+        };
+        state.record_dispatch(id, record).expect("record");
+        let shared = Self {
+            state,
+            id,
+            host,
+            root,
+            profiles_dir,
+            profiles,
+        };
+        // The board and another task's agent, which work, are in every tab here.
+        shared.runs("block:board", "tsk");
+        shared.runs("block:other", "claude");
+        shared.runs("block:b", "claude");
+        shared.holds(&[("block:b", AGENT)]);
+        shared
+    }
+
+    /// The shared tab holds `panes` after the board and another task's agent.
+    fn holds(&self, panes: &[(&str, &str)]) {
+        let mut entries = vec![
+            ("block:board", "tsk board", "window:w"),
+            ("block:other", "t9-implementer", "window:w"),
+        ];
+        entries.extend(panes.iter().map(|(id, label)| (*id, *label, "window:w")));
+        rex_layout(&self.root, &["window:w"], &entries);
+    }
+
+    fn runs(&self, block: &str, program: &str) {
+        rex_block_runs(&self.root, block, program);
+    }
+
+    fn record(&self) -> Dispatch {
+        self.state.get(self.id).unwrap().dispatch.clone().unwrap()
+    }
+
+    /// Every pane moved to `session:there`.
+    fn move_away(&self) {
+        fs::write(self.root.join("away"), "session:stub").expect("away");
+        self.resolves("session:there");
+    }
+
+    fn resolves(&self, session: &str) {
+        let answer = serde_json::json!({"results": [{
+            "query": "block:b", "status": "resolved",
+            "target": {"kind": "block", "session_id": session, "block_id": "block:b"},
+        }]});
+        fs::write(self.root.join("resolve.json"), answer.to_string()).expect("resolve");
+    }
+
+    fn route(&mut self) -> (StartRoute, AgentCheck) {
+        let task = self.state.get(self.id).unwrap().clone();
+        let board = DomainState::new();
+        start_route_checked(&board, &task, "you", HostKind::Rex, &mut self.host)
+    }
+
+    fn relaunch(&mut self) -> Result<DispatchResult, DispatchError> {
+        self.clear_log();
+        run_with_host(
+            &mut self.state,
+            self.id,
+            &self.profiles,
+            true,
+            HostKind::Rex,
+            &mut self.host,
+        )
+    }
+
+    fn clear_log(&self) {
+        fs::write(self.root.join("rex.log"), "").expect("log");
+    }
+
+    /// The blocks that were closed, in order.
+    fn closed(&self) -> Vec<String> {
+        let log = rex_log(&self.root);
+        assert!(!log.contains("close_window"), "the tab stays: {log}");
+        assert!(!log.contains("session kill"), "the session stays: {log}");
+        log.lines()
+            .filter_map(|line| line.strip_prefix("api call block.close "))
+            .map(|request| {
+                let request: serde_json::Value = serde_json::from_str(request).expect("json");
+                request["block_id"].as_str().expect("a block").to_string()
+            })
+            .collect()
+    }
+
+    fn note(&self, session: &str, shares_tab: bool, before: Option<&[&str]>) -> LaunchNote {
+        let record = Dispatch {
+            session: session.into(),
+            at: SystemTime::now(),
+            ..self.record()
+        };
+        LaunchNote {
+            stage: LaunchStage::Launching,
+            project: self.root.join("repo"),
+            replaces: None,
+            record,
+            agent: AGENT.into(),
+            launcher: String::new(),
+            naming: None,
+            tabs_before: before.map(|before| before.iter().map(|id| id.to_string()).collect()),
+            shares_tab,
+            undo: None,
+        }
+    }
+
+    /// `block` runs an agent in `cwd`.
+    fn works_in(&self, block: &str, cwd: &Path) {
+        let process = serde_json::json!({"foreground": {"pid": 5, "name": "claude", "cwd": cwd}});
+        fs::write(
+            self.root.join(format!("process-{block}.json")),
+            process.to_string(),
+        )
+        .expect("process");
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.profiles_dir);
+    }
+}
+
+fn is_gone(route: &StartRoute) -> bool {
+    matches!(route, StartRoute::AgentGone { .. })
+}
+
+#[test]
+fn a_recorded_pane_is_found_where_it_moved_and_gone_only_when_rex_says_so() {
+    let mut shared = Shared::new("pane-moved");
+    let (route, check) = shared.route();
+    assert_eq!(route, StartRoute::Plain);
+    assert!(
+        matches!(&check, AgentCheck::Running { pane, .. } if pane == PANE),
+        "{check:?}"
+    );
+
+    shared.move_away();
+    let (_, check) = shared.route();
+    assert!(
+        matches!(&check, AgentCheck::Running { pane, .. } if pane == "session:there/block:b"),
+        "{check:?}"
+    );
+    assert_eq!(shared.record().session, PANE, "a read rewrites no record");
+    shared.clear_log();
+    clean_with_host(
+        &mut shared.state,
+        shared.id,
+        HostKind::Rex,
+        &mut shared.host,
+    )
+    .expect("clean");
+    assert_eq!(shared.closed(), ["block:b"]);
+    assert!(rex_log(&shared.root).contains("\"session_id\":\"session:there\""));
+
+    // No answer says nothing. An answer that no session holds the pane says it is gone.
+    let mut shared = Shared::new("pane-unsure");
+    shared.holds(&[]);
+    fs::write(shared.root.join("resolve.json"), "{}").expect("resolve");
+    let (route, check) = shared.route();
+    assert_eq!(route, StartRoute::Plain);
+    assert!(matches!(check, AgentCheck::Unreachable { .. }), "{check:?}");
+    fs::remove_file(shared.root.join("resolve.json")).expect("resolve");
+    assert!(is_gone(&shared.route().0));
+}
+
+#[test]
+fn a_neighbour_of_a_recorded_pane_is_never_its_agent() {
+    let mut shared = Shared::new("pane-neighbour");
+    let tool = DiffSettings {
+        command: ["sh", "{agent_pane}"].map(String::from).to_vec(),
+    };
+    let diff_names = |shared: &mut Shared| {
+        let task = shared.state.get(shared.id).unwrap().clone();
+        let request = DiffRequest::new(&task, tool.clone(), HostKind::Rex).expect("request");
+        let prepared = prepare_diff(&request, &mut shared.host).expect("prepared");
+        prepared.argv.get(1).cloned()
+    };
+    assert_eq!(diff_names(&mut shared).as_deref(), Some("block:b"));
+
+    // Closed: the board and the other agent beside it run on, and are not taken for it.
+    shared.holds(&[]);
+    assert!(is_gone(&shared.route().0));
+    assert_eq!(diff_names(&mut shared), None);
+    assert!(!rex_log(&shared.root).contains("-b block:other"));
+    let find = |shared: &mut Shared, agent| shared.host.find_agent(PANE, agent);
+    let gone = find(&mut shared, None);
+    assert!(
+        matches!(gone, Err(RootPaneError::WorkspaceGone(_))),
+        "{gone:?}"
+    );
+
+    // Under another label it may be the agent while a program runs in it, and is not after.
+    shared.holds(&[("block:b", "notes")]);
+    let (route, check) = shared.route();
+    assert_eq!(route, StartRoute::Plain);
+    assert!(
+        matches!(&check, AgentCheck::Unreachable { reason }
+            if reason.contains("rex pane session:stub/block:b") && reason.contains("runs claude")),
+        "{check:?}"
+    );
+    shared.runs("block:b", "-zsh");
+    assert!(is_gone(&shared.route().0));
+
+    // A pane with the task's own label in that tab is the agent.
+    shared.runs("block:c", "claude");
+    shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
+    let (_, check) = shared.route();
+    assert!(
+        matches!(&check, AgentCheck::Running { pane, .. } if pane == SPLIT),
+        "{check:?}"
+    );
+    // Labelled for the task itself, the recorded one is.
+    shared.runs("block:b", "claude");
+    shared.holds(&[("block:c", AGENT), ("block:b", AGENT)]);
+    let (_, check) = shared.route();
+    assert!(
+        matches!(&check, AgentCheck::Running { pane, .. } if pane == PANE),
+        "{check:?}"
+    );
+}
+
+#[test]
+fn a_reply_goes_to_the_recorded_pane() {
+    let mut shared = Shared::new("pane-reply");
+    fs::remove_file(shared.root.join("process-block:b.json")).expect("process");
+    rex_reports(&shared.root, &["idle"], "2.1.318", None);
+    let (_, check) = shared.route();
+    let task = shared.state.get(shared.id).unwrap().clone();
+    shared.clear_log();
+    let sent = deliver_reply(&task, &check, "unblocked", Some("yes"), &mut shared.host);
+    assert_eq!(sent, Some(Delivery::Sent));
+    let log = rex_log(&shared.root);
+    assert!(
+        log.contains("send-key -s session:stub -b block:b enter"),
+        "{log}"
+    );
+}
+
+#[test]
+fn cleaning_a_recorded_pane_leaves_its_tab_and_every_neighbour() {
+    let mut shared = Shared::new("pane-clean");
+    shared.holds(&[
+        ("block:r1", "review-t1-strict"),
+        ("block:b", AGENT),
+        ("block:r9", "review-t9-strict"),
+        ("block:r10", "review-t10-strict"),
+        ("block:mine", "dev server"),
+    ]);
+    let worktree = PathBuf::from(shared.record().worktree);
+    let clean = |shared: &mut Shared| {
+        shared.clear_log();
+        let (id, host) = (shared.id, &mut shared.host);
+        clean_with_host(&mut shared.state, id, HostKind::Rex, host)
+    };
+
+    fs::write(shared.root.join("close-fails"), "").expect("marker");
+    clean(&mut shared).expect_err("a pane that stays open keeps the worktree");
+    assert!(worktree.exists());
+    fs::remove_file(shared.root.join("close-fails")).expect("marker");
+
+    let result = clean(&mut shared).expect("clean");
+    assert_eq!(result.workspace, WorkspaceCleanup::Removed);
+    // The recorded pane goes last: without it nothing leads to the reviewer's.
+    assert_eq!(shared.closed(), ["block:r1", "block:b"]);
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
+    let shared = Shared::new("pane-close-moves");
+    fs::write(shared.root.join("close-moves"), "").expect("marker");
+    shared.clear_log();
+    rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
+    assert_eq!(shared.closed(), ["block:b", "block:b"]);
+
+    // Already closed is closed.
+    shared.holds(&[]);
+    shared.clear_log();
+    rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
+    assert!(shared.closed().is_empty());
+}
+
+#[test]
+fn the_agents_new_pane_beside_a_recorded_one_is_closed_with_it() {
+    let shared = Shared::new("pane-close-both");
+    shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
+    shared.clear_log();
+    rex::close_task_workspace(&shared.root.join("rex"), PANE, 1).expect("closed");
+    assert_eq!(shared.closed(), ["block:c", "block:b"]);
+}
+
+#[test]
+fn a_relaunch_records_the_pane_its_agent_runs_in() {
+    // Exited: a new pane beside it takes its place.
+    let mut shared = Shared::new("pane-replace");
+    shared.runs("block:b", "");
+    let result = shared.relaunch().expect("relaunch");
+    assert_eq!(result.record.session, SPLIT);
+    assert_eq!(shared.closed(), ["block:b"]);
+    let log = rex_log(&shared.root);
+    assert!(!log.contains("new_window"), "{log}");
+    // The launcher is still there: a cleanup of the new record takes it away.
+    let launchers = || {
+        let launchers = fs::read_dir(shared.root.join("state/launchers")).expect("launchers");
+        launchers.count()
+    };
+    assert!(launchers() > 0);
+    rex_layout(
+        &shared.root,
+        &["window:w"],
+        &[("block:c", AGENT, "window:w")],
+    );
+    let host = &mut shared.host;
+    clean_with_host(&mut shared.state, shared.id, HostKind::Rex, host).expect("clean");
+    assert_eq!(launchers(), 0);
+
+    // Its label gone and only a shell in it: the agent gets a pane beside it.
+    let mut shared = Shared::new("pane-add");
+    shared.holds(&[("block:b", "notes")]);
+    shared.runs("block:b", "-zsh");
+    assert_eq!(shared.relaunch().expect("relaunch").record.session, SPLIT);
+    assert!(rex_log(&shared.root).contains("\"anchor_id\":\"block:b\""));
+    assert!(shared.closed().is_empty());
+
+    // A shell a restart left is typed into, also in the pane that took the recorded one's place.
+    let mut shared = Shared::new("pane-type");
+    shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
+    let worktree = PathBuf::from(shared.record().worktree);
+    rex_reports(&shared.root, &[], "-zsh", Some(&worktree));
+    assert_eq!(shared.relaunch().expect("relaunch").record.session, SPLIT);
+    let log = rex_log(&shared.root);
+    assert!(log.contains("-b block:c write"), "{log}");
+
+    // Running: refused, and nothing opens.
+    let mut shared = Shared::new("pane-busy");
+    let error = shared.relaunch().expect_err("it runs").to_string();
+    assert!(
+        error.contains("t1-implementer still runs in rex pane session:stub/block:b"),
+        "{error}"
+    );
+    assert!(!rex_log(&shared.root).contains("new_"));
+}
+
+#[test]
+fn an_interrupted_launch_into_a_shared_tab_is_picked_up_as_its_pane() {
+    let mut shared = Shared::new("pane-interrupted");
+    fs::write(
+        shared.root.join("sessions.json"),
+        r#"{"sessions":[{"session_id":"session:stub"}]}"#,
+    )
+    .expect("sessions");
+    let worktree = PathBuf::from(shared.record().worktree);
+    shared.works_in("block:b", &worktree);
+    let pending = rex::pending_id(&worktree);
+
+    let note = shared.note(&pending, true, None);
+    assert_eq!(shared.host.launched_session(&note), Ok(Some(PANE.into())));
+    let own_tab = shared.note(&pending, false, None);
+    assert_eq!(
+        shared.host.launched_session(&own_tab),
+        Ok(Some("session:stub/window:w".into())),
+        "a tab of its own is still picked up whole"
+    );
+
+    // A relaunch was stopped after it closed the recorded pane, its agent in a new one.
+    shared.holds(&[("block:c", AGENT)]);
+    shared.works_in("block:c", &worktree);
+    let note = shared.note(PANE, false, None);
+    assert_eq!(shared.host.launched_session(&note), Ok(Some(SPLIT.into())));
+
+    // One of that name somewhere else may be it, unless it was there before.
+    shared.works_in("block:c", &shared.root);
+    let error = shared.host.launched_session(&note).expect_err("unsure");
+    assert!(error.contains("opened the rex pane labelled"), "{error}");
+    let before = shared.host.tabs_named(AGENT).expect("listed");
+    assert_eq!(before, ["session:stub/window:w", SPLIT]);
+    let before: Vec<_> = before.iter().map(String::as_str).collect();
+    let note = shared.note(PANE, false, Some(&before));
+    assert_eq!(shared.host.launched_session(&note), Ok(None));
+}
+
+#[test]
+fn a_reviewer_opens_beside_the_recorded_pane_and_never_beside_a_neighbour() {
+    let shared = Shared::new("pane-review");
+    let program = shared.root.join("rex");
+    let command = ["true".to_string()];
+    let open = || {
+        shared.clear_log();
+        let cwd = Path::new("/");
+        rex::open_review_block(
+            &program,
+            PANE,
+            Some(AGENT),
+            "review-t1-strict",
+            cwd,
+            &command,
+        )
+    };
+    for label in [AGENT, "notes"] {
+        shared.holds(&[("block:b", label)]);
+        assert_eq!(open(), Ok(SPLIT.into()));
+        assert!(rex_log(&shared.root).contains("\"anchor_id\":\"block:b\""));
+    }
+    shared.holds(&[]);
+    assert!(matches!(open(), Err(RootPaneError::WorkspaceGone(_))));
+}

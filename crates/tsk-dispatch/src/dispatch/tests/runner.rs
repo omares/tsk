@@ -574,6 +574,7 @@ impl Rig {
             launcher: String::new(),
             naming: None,
             tabs_before: None,
+            shares_tab: false,
             undo,
         };
         claim.note(&note).expect("note");

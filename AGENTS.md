@@ -736,6 +736,14 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   removal-mark files key on it). Every recorded-tab lookup goes through `rex::locate_window`,
   which follows a moved tab by window id; only a readable "no session holds it" reads as gone.
   `REX_BLOCK` wins over `REX_SESSION`, resolved to a session only when a tab opens.
+- A Rex record names a tab (`session:…/window:…`), or one pane of a tab the agent shares
+  (`session:…/block:…`, `rex::Place::Pane`). Of a shared tab only that pane is the agent's, or one
+  labelled for the task there once the recorded one is not. A neighbour is never asked what it runs.
+- A recorded pane is closed with `block.close`, after the task's reviewer panes in its tab, and
+  never with the tab. A relaunch into a new pane records that one (`rex::record_id`): the old one is
+  closed, and nothing leads from it to the agent.
+- An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
+  (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the
   merged state, under the save's lock, never on the copy it was checked with. A status, archive,
   or delete made meanwhile stays.
