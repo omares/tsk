@@ -155,12 +155,15 @@ impl DispatchHost for BulkHost {
             left: self.left_open.clone(),
         })
     }
-    fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {
+    fn close_workspace(
+        &mut self,
+        workspace_id: &str,
+    ) -> Result<crate::dispatch::WorkspaceClosed, String> {
         if let Some(error) = self.close_error.clone() {
             return Err(error);
         }
         self.closed.push(workspace_id.to_string());
-        Ok(())
+        Ok(crate::dispatch::WorkspaceClosed::whole())
     }
     fn delete_branch(&mut self, _: &Path, branch: &str) -> Result<(), String> {
         self.deleted.push(branch.to_string());

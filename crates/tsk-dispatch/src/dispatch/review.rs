@@ -60,7 +60,7 @@ pub fn is_review_label(label: &str) -> bool {
 }
 
 /// The digits of a [`is_review_label`].
-fn reviewed_task(label: &str) -> Option<&str> {
+pub(super) fn reviewed_task(label: &str) -> Option<&str> {
     let rest = label.strip_prefix("review-t")?;
     let (number, named) = match rest.find(['-', '_']) {
         Some(sep) => (&rest[..sep], rest.len() > sep + 1),

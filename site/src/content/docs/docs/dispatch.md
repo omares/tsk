@@ -146,6 +146,8 @@ An agent in a pane shares its tab with you:
 - Going to the agent with [`ctrl+g`](/docs/task-page/#go-to-the-agent) brings a minimized pane back.
 - If Rex cannot minimize the pane, the agent runs in the open floating pane and the status row says so.
 
+An agent that dispatches another task from its own tab can share that tab too. While the tab holds another task's agent or reviewer, cleanup closes only the finished task's panes. The tab stays, and the result names what it holds.
+
 ### Names
 
 Names come from the task number and title. For T12 `Fix login timeout`, assigned to `claude`:
@@ -401,7 +403,7 @@ In Rex, a relaunch of an agent in its own tab picks where it runs from what is l
 | --- | --- |
 | Holds a bare shell in the worktree, as after a Rex restart | Runs the agent in that shell |
 | The agent exited and its pane stayed open | Opens a new agent pane in the same tab, then closes the old one. Your other panes stay |
-| The agent's pane was closed, and every other pane in the tab holds a bare shell or a finished program | Opens a new agent pane in the same tab. Your other panes stay |
+| The agent's pane was closed, and every other pane in the tab holds a bare shell, a finished program, or another task's agent | Opens a new agent pane in the same tab. Your other panes stay |
 | Closed, or no pane left in it, while its session is open | Opens a new tab in that session, or a pane beside yours if [`placement`](/docs/storage/#placement) says so |
 | Its session is closed | Opens a new tab in the session you relaunch from, or a pane by the same setting |
 | Something else runs in the agent's pane, or its shell left the worktree | Refuses and launches nothing |

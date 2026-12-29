@@ -143,7 +143,14 @@ pub fn poll_cleanup_runs(
                                     }),
                                 workspace: worktree_gone
                                     .then(|| (result.workspace, result.workspace_warning.clone())),
-                                warning: result.warning.clone(),
+                                // Said with the workspace when the worktree was gone.
+                                warning: match worktree_gone {
+                                    true => result.warning.clone(),
+                                    false => dispatch::join_warnings(
+                                        result.warning.clone(),
+                                        result.workspace_warning.clone(),
+                                    ),
+                                },
                             };
                         }
                         Some(dispatch::CleanupSlot::Done(Err(error))) => {

@@ -12,11 +12,10 @@ use crate::domain::{AgentHost, ApprovedAction, Dispatch, EnvId, MergeWay};
 use crate::git_base::ResolvedBase;
 
 use super::super::{
-    cleanup::join_warnings, launch::LaunchUndo, pr::mergeable, pr::PrProbeResult,
-    system::REMOVAL_TIMEOUT, CleanupError, CleanupPlanRow, CleanupPreview, CleanupRefs,
-    CleanupResult, Delivery, DispatchError, FoundAgent, Launched, LeftBehind, MergeError,
-    MergeOutcome, MergeRow, PrLookupError, RootPaneError, WorkspaceCleanup, WorkspaceClosed,
-    HERDR_WORKTREE_TIMEOUT,
+    launch::LaunchUndo, pr::mergeable, pr::PrProbeResult, system::REMOVAL_TIMEOUT, CleanupError,
+    CleanupPlanRow, CleanupPreview, CleanupRefs, CleanupResult, Delivery, DispatchError,
+    FoundAgent, Launched, LeftBehind, MergeError, MergeOutcome, MergeRow, PrLookupError,
+    RootPaneError, WorkspaceCleanup, WorkspaceClosed, HERDR_WORKTREE_TIMEOUT,
 };
 use super::link::{json, CallFailure, LinkError, Linked};
 use super::there::LaunchAck;
@@ -377,8 +376,7 @@ fn named(project: &Path, base: Option<&str>) -> wire::ProjectRequest {
 /// What a cleanup there closed, for a dispatch whose worktree is gone. A tab that was closed before
 /// is [`WorkspaceCleanup::Missing`], as on this machine: nothing was closed now.
 fn closed_there(cleaned: CleanupResult) -> Result<WorkspaceClosed, String> {
-    let left = join_warnings(cleaned.workspace_warning, cleaned.warning);
-    match (cleaned.workspace, left) {
+    match (cleaned.workspace, cleaned.workspace_warning) {
         (WorkspaceCleanup::Kept, Some(warning)) => Err(warning),
         (workspace, left) => Ok(WorkspaceClosed {
             closed: workspace != WorkspaceCleanup::Missing,
@@ -420,11 +418,13 @@ mod tests {
         use WorkspaceCleanup::{Kept, Missing, Removed};
         assert_eq!(cleaned(Removed, None, None), closed(true, None));
         assert_eq!(cleaned(Missing, None, None), closed(false, None));
-        for (first, second) in [(Some("left r1"), None), (None, Some("left r1"))] {
+        // A fetch that failed says nothing about what is open.
+        for fetch in [None, Some("fetch timed out")] {
             let left = Some("left r1");
-            assert_eq!(cleaned(Removed, first, second), closed(true, left));
-            assert_eq!(cleaned(Missing, first, second), closed(false, left));
+            assert_eq!(cleaned(Removed, left, fetch), closed(true, left));
+            assert_eq!(cleaned(Missing, left, fetch), closed(false, left));
+            assert_eq!(cleaned(Removed, None, fetch), closed(true, None));
+            assert_eq!(cleaned(Kept, Some("busy"), fetch), Err("busy".into()));
         }
-        assert_eq!(cleaned(Kept, Some("busy"), None), Err("busy".into()));
     }
 }

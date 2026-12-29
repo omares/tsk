@@ -103,9 +103,12 @@ impl DispatchHost for MergeHost {
         self.removed.push(workspace_id.to_string());
         Ok(())
     }
-    fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {
+    fn close_workspace(
+        &mut self,
+        workspace_id: &str,
+    ) -> Result<crate::dispatch::WorkspaceClosed, String> {
         self.closed.push(workspace_id.to_string());
-        Ok(())
+        Ok(crate::dispatch::WorkspaceClosed::whole())
     }
     fn pull_request(&mut self, _: &Path, branch: &str) -> PrLookup {
         if self.no_gh {

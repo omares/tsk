@@ -385,18 +385,23 @@ pub fn close_block(program: &Path, pane: &str) -> Result<(), String> {
     }
 }
 
-/// Focus `pane` (`<session>/<block>`), which makes its tab the active one of its session. A
-/// minimized one comes back first. When
-/// that is not the session tsk runs in, the Rex app that shows tsk is asked to show it. Whatever
-/// the app does, the pane has the focus.
+/// Focus `pane` (`<session>/<block>`), wherever it is now, which makes its tab the active one of its
+/// session. A minimized one comes back first. When that is not the session tsk runs in, the Rex app
+/// that shows tsk is asked to show it. Whatever the app does, the pane has the focus.
 pub fn focus_block(program: &Path, here: &RexHere, pane: &str) -> Result<PaneFocus, String> {
     let (session, block) = split_pane(pane)?;
     if !is_full_session_id(session) {
         return Err(format!("{session} is not a Rex session"));
     }
-    if let Some(layer) = minimized_layer(program, session, block) {
-        // The focus below says whether the pane was reached.
-        let _ = set_layer(program, session, &layer, false);
+    let (session, blocks) = pane_tab_blocks(program, session, block)?
+        .ok_or_else(|| format!("rex block {pane} not found"))?;
+    let session = session.as_str();
+    let window = block_by_id(&blocks, block).and_then(window_of);
+    if has_floating(&blocks) {
+        if let Some(layer) = minimized_layer(program, session, block) {
+            // The focus below says whether the pane was reached.
+            let _ = set_layer(program, session, &layer, false);
+        }
     }
     let request = json!({"session_id": session, "block_id": block}).to_string();
     rex_json(rex(
@@ -406,22 +411,19 @@ pub fn focus_block(program: &Path, here: &RexHere, pane: &str) -> Result<PaneFoc
     let Ok(here) = here_session(program, here) else {
         return Ok(PaneFocus::Unknown);
     };
-    if here == session || select_session(program, &here, session, block) {
+    if here == session || select_session(program, &here, session, window) {
         return Ok(PaneFocus::Shown);
     }
     Ok(PaneFocus::OtherSession)
 }
 
-/// Ask the Rex app that holds the session `here` to show `session`, at the tab of `block`. False
+/// Ask the Rex app that holds the session `here` to show `session`, at the tab `window`. False
 /// when it did not, or when no single app is known to hold `here`.
-fn select_session(program: &Path, here: &str, session: &str, block: &str) -> bool {
+fn select_session(program: &Path, here: &str, session: &str, window: Option<&str>) -> bool {
     let Some(client) = app_client(program, here) else {
         return false;
     };
-    let place = block_place(program, block).ok().flatten();
-    let window = place
-        .and_then(|(_, window)| window)
-        .map(|window| format!("window_id={window}"));
+    let window = window.map(|window| format!("window_id={window}"));
     let session = format!("session_id={session}");
     let mut args = vec!["do", "session.select", session.as_str()];
     args.extend(window.as_deref());
@@ -810,6 +812,13 @@ fn set_layer(program: &Path, session: &str, layer: &str, minimized: bool) -> Res
     rex_json(rex(program, &call)?).map(|_| ())
 }
 
+/// Whether the `blocks` of one tab are in more than its tiled layout. Rex lists the layer of each and
+/// not its kind, and a tab always has a tiled one.
+fn has_floating(blocks: &[Value]) -> bool {
+    let layer = |block: &Value| block.get("layer_id").cloned();
+    blocks.iter().any(|block| layer(block) != layer(&blocks[0]))
+}
+
 /// The minimized floating pane that holds `block` in `session`, if it is in one.
 fn minimized_layer(program: &Path, session: &str, block: &str) -> Option<String> {
     let request = json!({ "session_id": session }).to_string();
@@ -969,28 +978,29 @@ pub fn workspace(id: &str) -> Result<Workspace<'_>, String> {
     Ok(Workspace { session, place })
 }
 
-/// The ids of `session`'s windows, `None` when the session is gone. An answer that does not
-/// list them is an error, never an empty list: a tab read as gone gets a second agent.
+/// The ids of `session`'s windows, `None` when the session is gone.
 fn session_windows(program: &Path, session: &str) -> Result<Option<Vec<String>>, String> {
+    let ids = |windows: Vec<Value>| {
+        let ids = windows.iter().filter_map(window_of);
+        ids.map(str::to_string).collect()
+    };
+    Ok(listed_windows(program, session)?.map(ids))
+}
+
+/// `session`'s windows, `None` when the session is gone. An answer that does not list them, or lists
+/// one without its id, is an error, never an empty list: a tab read as gone gets a second agent.
+fn listed_windows(program: &Path, session: &str) -> Result<Option<Vec<Value>>, String> {
     let output = rex(program, &["window", "ls", "-s", session, "--json"])?;
     if not_found(&output) {
         return Ok(None);
     }
-    let unreadable = || format!("rex window ls gave no readable windows for {session}");
     rex_json(output)?
         .get("windows")
         .and_then(Value::as_array)
-        .ok_or_else(unreadable)?
-        .iter()
-        .map(|window| {
-            window
-                .get("window_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .ok_or_else(unreadable)
-        })
-        .collect::<Result<Vec<_>, _>>()
+        .filter(|windows| windows.iter().all(|window| window_of(window).is_some()))
+        .cloned()
         .map(Some)
+        .ok_or_else(|| format!("rex window ls gave no readable windows for {session}"))
 }
 
 /// The session that holds the recorded tab `window` now: `session`, where it was opened, while
@@ -1026,6 +1036,11 @@ fn window_session(program: &Path, window: &str) -> Result<Option<String>, String
         .filter(|session| is_full_session_id(session))
         .map(|session| Some(session.to_string()))
         .ok_or_else(unreadable)
+}
+
+/// Whether Rex says that the terminal block `block` is open.
+pub fn is_open(program: &Path, block: &str) -> bool {
+    matches!(block_session(program, block), Ok(Some(_)))
 }
 
 /// The session holding the terminal block `block`, `None` when Rex answers it is not open.
@@ -1429,7 +1444,8 @@ pub fn agent_to_focus(
     if let Some(entry) = find_agent_entry(program, workspace_id, agent, Some(worktree))? {
         return Ok(read_entry(program, entry)?);
     }
-    match without_agent(program, workspace(workspace_id).map_err(FocusError::Host)?)? {
+    let at = workspace(workspace_id).map_err(FocusError::Host)?;
+    match without_agent(program, at, agent)? {
         Leftover::Empty | Leftover::Idle { .. } => Err(FocusError::AgentGone),
         Leftover::Busy { process, .. } => Err(FocusError::Unlabelled { process }),
     }
@@ -1442,7 +1458,7 @@ fn no_agent_block(
     workspace_id: &str,
     agent: Option<&str>,
 ) -> Result<RootPaneError, RootPaneError> {
-    match without_agent(program, workspace(workspace_id)?)? {
+    match without_agent(program, workspace(workspace_id)?, agent)? {
         Leftover::Empty | Leftover::Idle { .. } => Ok(RootPaneError::WorkspaceGone(format!(
             "rex {} {workspace_id} has no {} block and nothing else runs there",
             noun(workspace_id),
@@ -1462,21 +1478,29 @@ fn noun(workspace_id: &str) -> &'static str {
 enum Leftover {
     /// No block at all.
     Empty,
-    /// Every block holds a bare shell or an exited program; `anchor` is the first one's pane.
+    /// Every block holds a bare shell, an exited program, or another task's agent; `anchor` is the
+    /// pane of the first one, another task's only when there is nothing else.
     Idle { anchor: String },
     /// `block` (its label, else its id) runs `process`, which may be the agent renamed.
     Busy { block: String, process: String },
 }
 
 /// Ask every block of the tab (or legacy session) `at` what it runs, for one with no agent
-/// block. Of a recorded pane only that one is asked: its neighbours are not the agent's. A block that closes meanwhile is skipped; a tab that closes meanwhile is gone. A
-/// block Rex cannot answer for refuses: it may be the agent.
-fn without_agent(program: &Path, at: Workspace) -> Result<Leftover, RootPaneError> {
+/// block. Of a recorded pane only that one is asked: its neighbours are not the agent's, and neither
+/// is a block labelled for another task than `agent`'s in its tab. A block that closes meanwhile is
+/// skipped; a tab that closes meanwhile is gone. A block Rex cannot answer for refuses: it may be the
+/// agent.
+fn without_agent(
+    program: &Path,
+    at: Workspace,
+    agent: Option<&str>,
+) -> Result<Leftover, RootPaneError> {
     let (session, blocks) = workspace_blocks(program, at)
         .map_err(RootPaneError::Failed)?
         .ok_or_else(|| RootPaneError::WorkspaceGone(format!("rex {} not found", described(at))))?;
     let session = session.as_str();
-    let mut anchor = None;
+    let ours = agent.and_then(labelled_task);
+    let (mut anchor, mut neighbour) = (None, None);
     for entry in &blocks {
         let Some(block) = id_of(entry) else {
             continue;
@@ -1487,6 +1511,12 @@ fn without_agent(program: &Path, at: Workspace) -> Result<Leftover, RootPaneErro
         let pane = pane_id(session, block);
         if label_of(entry).is_some_and(super::diff::is_side_pane_label) {
             anchor.get_or_insert(pane);
+            continue;
+        }
+        let named = label_of(entry).and_then(labelled_task);
+        if !matches!(at.place, Place::Pane(_)) && ours.is_some() && named.is_some() && named != ours
+        {
+            neighbour.get_or_insert(pane);
             continue;
         }
         match pane_process(program, &pane)
@@ -1508,7 +1538,9 @@ fn without_agent(program: &Path, at: Workspace) -> Result<Leftover, RootPaneErro
             Err(error) => return Err(error),
         }
     }
-    Ok(anchor.map_or(Leftover::Empty, |anchor| Leftover::Idle { anchor }))
+    Ok(anchor
+        .or(neighbour)
+        .map_or(Leftover::Empty, |anchor| Leftover::Idle { anchor }))
 }
 
 /// `tab <id>`, `pane <id>`, or `session <id>` for a record from before tabs.
@@ -1674,12 +1706,16 @@ fn runs_here(program: &Path, pane: &str, label: &str, worktree: &Path) -> Result
     match runs_where(program, pane, worktree)? {
         RunsWhere::Inside => Ok(true),
         RunsWhere::Elsewhere | RunsWhere::Nothing => Ok(false),
-        RunsWhere::Unknown => Err(format!(
-            "tsk cannot tell whether {label} in rex pane {pane} runs in {}; close that pane if it \
-             does, and try again once it is closed",
-            worktree.display()
-        )),
+        RunsWhere::Unknown => Err(may_run_here(pane, label, worktree)),
     }
+}
+
+fn may_run_here(pane: &str, label: &str, worktree: &Path) -> String {
+    format!(
+        "tsk cannot tell whether {label} in rex pane {pane} runs in {}; close that pane if it does, \
+         and try again once it is closed",
+        worktree.display()
+    )
 }
 
 /// The directories an agent in `pane` reported to resume in. A Rex that cannot say has none.
@@ -1709,16 +1745,21 @@ fn is_in(dir: &Path, worktree: &Path) -> bool {
     dir.starts_with(worktree) || resolved.is_ok_and(|worktree| dir.starts_with(worktree))
 }
 
-/// `t<digits>-<profile>`: the label [`super::agent_name`] gives.
+/// The number of the task whose agent or reviewer a pane labelled `label` is for.
+fn labelled_task(label: &str) -> Option<&str> {
+    agent_task(label).or_else(|| super::review::reviewed_task(label))
+}
+
+/// The number in `t<digits>-<profile>`, the label [`super::agent_name`] gives.
+fn agent_task(label: &str) -> Option<&str> {
+    let (number, profile) = label.strip_prefix('t')?.split_once('-')?;
+    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && !profile.is_empty()).then_some(number)
+}
+
+/// Whether `label` is one that [`super::agent_name`] gives.
 pub fn is_agent_label(label: &str) -> bool {
-    label
-        .strip_prefix('t')
-        .and_then(|rest| rest.split_once('-'))
-        .is_some_and(|(number, profile)| {
-            !number.is_empty()
-                && number.bytes().all(|byte| byte.is_ascii_digit())
-                && !profile.is_empty()
-        })
+    agent_task(label).is_some()
 }
 
 /// Ask Rex about the agent in `pane` (`<session>/<block>`), with the block's label.
@@ -2080,7 +2121,7 @@ fn reusable_pane_once(
     again: bool,
 ) -> Result<Reuse, RootPaneError> {
     let Some(pane) = find_agent_block(program, workspace_id, agent, Some(worktree))? else {
-        return match without_agent(program, workspace(workspace_id)?)? {
+        return match without_agent(program, workspace(workspace_id)?, agent)? {
             Leftover::Empty => Err(RootPaneError::WorkspaceGone(format!(
                 "rex {} {workspace_id} has no blocks",
                 noun(workspace_id)
@@ -2312,17 +2353,18 @@ pub fn close_reviewers(
     ))
 }
 
-/// Close the recorded workspace: the agent's tab or pane, never the session around it. A record from
+/// Close the recorded workspace: the agent's tab ([`close_agent_tab`]) or pane, never the session
+/// around it. A record from
 /// before tabs needs its task to tell its agent from other work ([`close_task_workspace`]), so
 /// here it is refused. One already gone is closed.
-pub fn close_workspace(program: &Path, workspace_id: &str) -> Result<(), String> {
+pub fn close_workspace(program: &Path, workspace_id: &str) -> Result<WorkspaceClosed, String> {
     if workspace_id.starts_with(PENDING_PREFIX) {
-        return Ok(());
+        return Ok(WorkspaceClosed::whole());
     }
     let at = workspace(workspace_id)?;
     match at.place {
-        Place::Tab(window) => close_tab(program, at.session, window),
-        Place::Pane(block) => close_agent_pane(program, at, block, None).map(|_| ()),
+        Place::Tab(window) => close_agent_tab(program, at, window, None),
+        Place::Pane(block) => close_agent_pane(program, at, block, None),
         Place::Session => Err(format!(
             "rex session {} is a dispatch from before tabs; close it yourself if its work is done",
             at.session
@@ -2343,13 +2385,193 @@ pub fn close_task_workspace(
     }
     let at = workspace(workspace_id)?;
     match at.place {
-        Place::Tab(window) => close_tab(program, at.session, window)?,
-        Place::Pane(block) => {
-            return close_agent_pane(program, at, block, Some((number, worktree)))
+        Place::Tab(window) => close_agent_tab(program, at, window, Some((number, worktree))),
+        Place::Pane(block) => close_agent_pane(program, at, block, Some((number, worktree))),
+        Place::Session => {
+            close_legacy_session(program, at.session, number).map(|()| WorkspaceClosed::whole())
         }
-        Place::Session => close_legacy_session(program, at.session, number)?,
     }
-    Ok(WorkspaceClosed::whole())
+}
+
+/// Close the recorded tab `window` of a `task`, wherever it is now. An agent that runs tsk in its own
+/// tab may have opened another task's agent there: while the tab holds a pane labelled for another
+/// task, only the task's own panes close, and what is left is named. Without a task, for a launch
+/// taken back, the label that the launch gave the tab tells whose it is.
+fn close_agent_tab(
+    program: &Path,
+    at: Workspace,
+    window: &str,
+    task: Option<(u64, &Path)>,
+) -> Result<WorkspaceClosed, String> {
+    let mut done = WorkspaceClosed::default();
+    for _ in 0..3 {
+        let Some((session, blocks)) = workspace_blocks(program, at)? else {
+            return Ok(WorkspaceClosed::whole());
+        };
+        let tasks: Vec<&str> = blocks
+            .iter()
+            .filter_map(|block| label_of(block).and_then(labelled_task))
+            .collect();
+        let ours = match task {
+            Some((number, _)) => Some(number.to_string()),
+            None => window_task(program, &session, window)?.or_else(|| {
+                let first = tasks.first()?;
+                let alone = tasks.iter().all(|task| task == first);
+                alone.then(|| first.to_string())
+            }),
+        };
+        let ours = ours.as_deref();
+        let others: Vec<&str> = blocks
+            .iter()
+            .filter_map(label_of)
+            .filter(|label| labelled_task(label).is_some_and(|task| Some(task) != ours))
+            .collect();
+        if others.is_empty() {
+            close_tab(program, &session, window)?;
+            return Ok(WorkspaceClosed::whole());
+        }
+        let tab = tab_id(&session, window);
+        let Some(ours) = ours else {
+            return Err(format!(
+                "rex tab {tab} holds {}, and tsk cannot tell which pane this launch opened; close \
+                 that pane yourself",
+                others.join(", ")
+            ));
+        };
+        if let Some((number, worktree)) = task {
+            let reviewers = close_reviewers(program, number, worktree)?;
+            done.closed |= reviewers.closed;
+            done.left = reviewers.left;
+            done.closed |=
+                close_exited_reviewers(program, (&session, &blocks), None, number, worktree)?;
+        }
+        let worktree = task.map(|(_, worktree)| worktree);
+        let own = own_agent_panes(program, (&session, &blocks), ours, worktree)?;
+        let mut moved = false;
+        for block in own {
+            let closed = close_block_in(program, &session, block)?;
+            done.closed |= closed;
+            moved |= !closed;
+        }
+        if !moved {
+            let stays = format!("rex tab {tab} stays open: it holds {}", others.join(", "));
+            done.left = super::cleanup::join_warnings(done.left, Some(stays));
+            return Ok(done);
+        }
+    }
+    Err(format!(
+        "rex {} kept moving while tsk closed it; close it yourself",
+        described(at)
+    ))
+}
+
+/// The panes of the agent of the task `ours` among the `blocks` of its own tab, which it shares by
+/// now. The only one labelled for the task is its agent's. Of several, the ones that run in its
+/// `worktree` are. With none, a program there that is no task's may be the agent under another label,
+/// and refuses.
+fn own_agent_panes<'a>(
+    program: &Path,
+    (session, blocks): (&str, &'a [Value]),
+    ours: &str,
+    worktree: Option<&Path>,
+) -> Result<Vec<&'a str>, String> {
+    let labelled: Vec<(&str, &str)> = blocks
+        .iter()
+        .filter_map(|block| Some((id_of(block)?, label_of(block)?)))
+        .filter(|(_, label)| agent_task(label) == Some(ours))
+        .collect();
+    if let [(only, _)] = labelled.as_slice() {
+        return Ok(vec![only]);
+    }
+    let Some(worktree) = worktree else {
+        return match labelled.is_empty() {
+            true => Ok(Vec::new()),
+            false => Err(format!(
+                "several panes in rex session {session} are labelled for T{ours}; close the one \
+                 this launch opened yourself"
+            )),
+        };
+    };
+    if labelled.is_empty() {
+        refuse_unlabelled_agent(program, session, blocks, worktree)?;
+    }
+    let mut own = Vec::new();
+    for (block, label) in labelled {
+        let pane = pane_id(session, block);
+        match runs_where(program, &pane, worktree)? {
+            RunsWhere::Inside | RunsWhere::Nothing => own.push(block),
+            RunsWhere::Elsewhere => {}
+            RunsWhere::Unknown => return Err(may_run_here(&pane, label, worktree)),
+        }
+    }
+    Ok(own)
+}
+
+/// Refuse when one of `blocks` that is labelled for no task runs a program that is in `worktree`, or
+/// may be.
+fn refuse_unlabelled_agent(
+    program: &Path,
+    session: &str,
+    blocks: &[Value],
+    worktree: &Path,
+) -> Result<(), String> {
+    for block in blocks {
+        let label = label_of(block).unwrap_or_default();
+        if labelled_task(label).is_some() || super::diff::is_side_pane_label(label) {
+            continue;
+        }
+        let pane = pane_id(session, id_of(block).unwrap_or_default());
+        let process = match pane_process(program, &pane) {
+            Ok(process) => process,
+            Err(RootPaneError::WorkspaceGone(_)) => continue,
+            Err(RootPaneError::Failed(reason)) => return Err(reason),
+        };
+        if let BlockProgram::Busy { process: name } = leftover_program(&process)? {
+            if runs_where_in(program, &pane, &process, worktree)? != RunsWhere::Elsewhere {
+                return Err(format!(
+                    "rex pane {pane} runs {name}, which may be the agent under another label; quit \
+                     it or close that pane, and try again"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The number of the task that the tab `window` in `session` is labelled for, as a launch labels it.
+fn window_task(program: &Path, session: &str, window: &str) -> Result<Option<String>, String> {
+    let windows = listed_windows(program, session)?.unwrap_or_default();
+    let labelled = windows
+        .iter()
+        .find(|entry| window_of(entry) == Some(window));
+    let task = labelled.and_then(label_of).and_then(labelled_task);
+    Ok(task.map(str::to_string))
+}
+
+/// Close the panes among `blocks` of reviewers of task `number` that have exited, but not `except`:
+/// they run nowhere, so only the tab leads to them. Whether one was closed.
+fn close_exited_reviewers(
+    program: &Path,
+    (session, blocks): (&str, &[Value]),
+    except: Option<&str>,
+    number: u64,
+    worktree: &Path,
+) -> Result<bool, String> {
+    let mut any = false;
+    let reviewers = blocks
+        .iter()
+        .filter(|block| {
+            label_of(block).is_some_and(|label| super::review::is_review_of(label, number))
+        })
+        .filter_map(id_of)
+        .filter(|id| Some(*id) != except);
+    for id in reviewers {
+        let pane = pane_id(session, id);
+        if runs_where(program, &pane, worktree)? == RunsWhere::Nothing {
+            any |= close_block_in(program, session, id)?;
+        }
+    }
+    Ok(any)
 }
 
 /// Close the recorded pane `recorded` of a `task`, wherever it is now, with the task's reviewer
@@ -2374,20 +2596,10 @@ fn close_agent_pane(
             return Ok(done);
         };
         if let Some((number, worktree)) = task {
-            let of_task = |label: &str| super::review::is_review_of(label, number);
-            let reviewers = blocks
-                .iter()
-                .filter(|block| label_of(block).is_some_and(of_task))
-                .filter_map(id_of)
-                .filter(|id| *id != recorded);
-            for id in reviewers {
-                let pane = pane_id(&session, id);
-                if runs_where(program, &pane, worktree)? == RunsWhere::Nothing {
-                    done.closed |= close_block_in(program, &session, id)?;
-                }
-            }
             let name = format!("t{number}-");
             let found = (session.as_str(), blocks.as_slice());
+            done.closed |=
+                close_exited_reviewers(program, found, Some(recorded), number, worktree)?;
             let agent = agent_among(program, found, at, Some(&name), Some(worktree))
                 .map_err(|error| error.to_string())?;
             // One that is gone has closed by itself, or moved with the recorded pane.
@@ -2406,7 +2618,8 @@ fn close_agent_pane(
     ))
 }
 
-/// Close `block` in `session`: `false` when Rex finds no such block there.
+/// Close `block` in `session`: `false` when Rex finds no such block there. Rex closes a floating
+/// layer with its last pane, a minimized one too.
 fn close_block_in(program: &Path, session: &str, block: &str) -> Result<bool, String> {
     let request = json!({"session_id": session, "block_id": block}).to_string();
     closed(rex(program, &["api", "call", "block.close", &request])?)
@@ -2450,14 +2663,12 @@ fn close_legacy_session(program: &Path, session: &str, number: u64) -> Result<()
     ))
 }
 
-/// Close the recorded tab `window`, opened in `session`, wherever it is now. One that no
+/// Close the tab `window`, last seen in `session`, wherever it is now. One that no
 /// session holds is closed. A close that finds the tab gone looks it up again before believing
 /// it: a tab moved meanwhile would otherwise keep its agent running in a worktree cleanup is
 /// about to remove.
 fn close_tab(program: &Path, session: &str, window: &str) -> Result<(), String> {
-    let Some(mut now) = locate_window(program, session, window)? else {
-        return Ok(());
-    };
+    let mut now = session.to_string();
     for _ in 0..2 {
         if close_window_in(program, &now, window)? {
             return Ok(());

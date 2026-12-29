@@ -512,14 +512,17 @@ impl DispatchHost for FakeHost {
         Ok(WorkspaceClosed::whole())
     }
 
-    fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {
+    fn close_workspace(
+        &mut self,
+        workspace_id: &str,
+    ) -> Result<crate::dispatch::WorkspaceClosed, String> {
         if let Some(error) = self.close_error.clone() {
             return Err(error);
         }
         self.events.push("close");
         self.closed += 1;
         self.closed_ids.push(workspace_id.into());
-        Ok(())
+        Ok(crate::dispatch::WorkspaceClosed::whole())
     }
 
     fn removal_blocker(&mut self, _: &Path, _: &Path) -> Result<Option<RemovalBlock>, String> {

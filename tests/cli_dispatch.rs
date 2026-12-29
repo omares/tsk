@@ -1563,9 +1563,9 @@ impl DispatchHost for AgentWritesOnClose {
             ..inspection
         })
     }
-    fn close_workspace(&mut self, _: &str) -> Result<(), String> {
+    fn close_workspace(&mut self, _: &str) -> Result<tsk_tui::dispatch::WorkspaceClosed, String> {
         fs::write(self.worktree.join("agent-notes.txt"), "written on exit").unwrap();
-        Ok(())
+        Ok(tsk_tui::dispatch::WorkspaceClosed::whole())
     }
     fn worktree_dirty(&mut self, worktree: &Path) -> Result<bool, String> {
         self.inner.worktree_dirty(worktree)

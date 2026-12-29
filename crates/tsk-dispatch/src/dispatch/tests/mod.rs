@@ -28,4 +28,4 @@ mod worker_hub;
 #[cfg(unix)]
 pub(super) use self::kit::profiles;
 #[cfg(unix)]
-pub(super) use self::rex::{rex_reports, rex_stub};
+pub(super) use self::rex::{rex_layout, rex_reports, rex_stub};

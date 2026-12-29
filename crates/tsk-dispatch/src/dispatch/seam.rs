@@ -643,8 +643,7 @@ pub trait DispatchHost {
         record: &Dispatch,
         _number: u64,
     ) -> Result<WorkspaceClosed, String> {
-        self.close_workspace(&record.session)?;
-        Ok(WorkspaceClosed::whole())
+        self.close_workspace(&record.session)
     }
     /// Close the reviewers of task `number` that outlived the pane its `record` names, before a
     /// relaunch records another one that does not lead to them. Says which may be one and stay open.
@@ -655,7 +654,9 @@ pub trait DispatchHost {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
-    fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String> {
+    /// Close the workspace that a launch opened, to take the launch back. In Rex another task's agent
+    /// may have opened in the same tab since: that one stays, and is named.
+    fn close_workspace(&mut self, _workspace_id: &str) -> Result<WorkspaceClosed, String> {
         Err("workspace close is not supported by this host".into())
     }
     /// Record that git's removal of the worktree in `workspace_id` is under way (`true`)

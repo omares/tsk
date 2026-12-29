@@ -42,9 +42,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 # Agent profiles let you assign a task to an agent (`@` or `!a name`).
 # In Herdr or Rex, starting an assigned project task (ctrl+s) dispatches it:
 # tsk creates a git worktree for the task, or a branch in the project's folder
-# if you chose that, opens a Herdr workspace or Rex tab there, and runs the
-# profile's command. Outside Herdr and Rex, or on
-# a desk task, a start only sets the status.
+# if you chose that, opens a Herdr workspace or a Rex tab or pane there, and
+# runs the profile's command. Outside Herdr and Rex, or on a desk task, a
+# start only sets the status.
 #
 # Any agent that runs in a terminal works, including ones not listed here.
 # A profile needs only:

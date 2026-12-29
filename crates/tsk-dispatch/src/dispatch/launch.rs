@@ -260,18 +260,24 @@ pub(super) fn undo_here(
     let workspace = &record.session;
     let noun = AgentHost::noun_of(workspace);
     let worktree = Path::new(&record.worktree);
+    // Another task's pane in the tab, which is not this launch's to close.
+    let beside = |what: String| LeftBehind {
+        what,
+        worktree: false,
+        workspace_open: false,
+    };
     let branch_from = match &undo.created {
         // What another machine made is not this one's to touch.
         Created::Nothing | Created::There { .. } => return None,
         Created::Workspace => {
-            return host
-                .close_workspace(workspace)
-                .err()
-                .map(|error| LeftBehind {
+            return match host.close_workspace(workspace) {
+                Ok(closed) => closed.left.map(beside),
+                Err(error) => Some(LeftBehind {
                     what: format!("{noun} {workspace} ({error})"),
                     worktree: false,
                     workspace_open: true,
-                });
+                }),
+            };
         }
         Created::Branch {
             branch_from,
@@ -285,13 +291,15 @@ pub(super) fn undo_here(
                 worktree: true,
                 workspace_open,
             };
-            if let Err(error) = host.close_workspace(workspace) {
-                return Some(left(format!("{noun} {workspace}: {error}"), true));
-            }
-            if let Err(error) = host.leave_branch(&undo.project, &record.branch, previous) {
-                return Some(left(error, false));
-            }
-            return delete_made_branch(host, record, undo, branch_from.as_deref());
+            let closed = match host.close_workspace(workspace) {
+                Ok(closed) => closed.left.map(beside),
+                Err(error) => return Some(left(format!("{noun} {workspace}: {error}"), true)),
+            };
+            let rest = match host.leave_branch(&undo.project, &record.branch, previous) {
+                Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
+                Err(error) => Some(left(error, false)),
+            };
+            return left_both(closed, rest);
         }
         Created::Worktree { branch_from } => branch_from,
     };
@@ -311,37 +319,59 @@ pub(super) fn undo_here(
         worktree: true,
         workspace_open: false,
     };
-    let removed = if host.platform() == HostPlatform::Windows {
-        // Closing first ends the agent, so nothing holds the checkout git removes.
-        host.close_workspace(workspace)
-            .map_err(both)
-            .and_then(|()| {
-                let preview = CleanupPreview {
-                    number: 0,
-                    title: String::new(),
-                    project: undo.project.clone(),
-                    record: record.clone(),
-                    inspection: CleanupInspection::default(),
-                };
-                remove_windows_worktree(host, &preview)
-                    .map(|()| host.mark_removal(workspace, false))
-                    .map_err(|error| checkout(error.reason()))
-            })
+    let windows = host.platform() == HostPlatform::Windows;
+    // Closing first ends the agent, so nothing holds the checkout git removes, or writes there. Herdr
+    // removes the worktree by its open workspace.
+    let closes_first = windows || host.launches_as_command();
+    let stays = match closes_first.then(|| host.close_workspace(workspace)) {
+        Some(Ok(closed)) => closed.left.map(beside),
+        Some(Err(error)) => return Some(both(error)),
+        None => None,
+    };
+    let removed = if windows {
+        let preview = CleanupPreview {
+            number: 0,
+            title: String::new(),
+            project: undo.project.clone(),
+            record: record.clone(),
+            inspection: CleanupInspection::default(),
+        };
+        remove_windows_worktree(host, &preview)
+            .map(|()| host.mark_removal(workspace, false))
+            .map_err(|error| checkout(error.reason()))
     } else {
         match host.worktree_dirty(worktree) {
             Ok(false) => host.remove_host_worktree(workspace),
             Ok(true) => Err(CleanupError::DirtyWorktree.reason()),
             Err(error) => Err(error),
         }
-        .map_err(|reason| match host.close_workspace(workspace) {
-            Ok(()) => checkout(reason),
-            Err(error) => both(format!("{reason}; {error}")),
+        .map_err(|reason| {
+            if closes_first {
+                return checkout(reason);
+            }
+            match host.close_workspace(workspace) {
+                Ok(_) => checkout(reason),
+                Err(error) => both(format!("{reason}; {error}")),
+            }
         })
     };
-    if let Err(left) = removed {
-        return Some(left);
+    let rest = match removed {
+        Ok(()) => delete_made_branch(host, record, undo, branch_from.as_deref()),
+        Err(left) => Some(left),
+    };
+    left_both(stays, rest)
+}
+
+/// Both of what an undone launch had to leave, as one.
+fn left_both(first: Option<LeftBehind>, second: Option<LeftBehind>) -> Option<LeftBehind> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(LeftBehind {
+            what: format!("{}; {}", first.what, second.what),
+            worktree: first.worktree || second.worktree,
+            workspace_open: first.workspace_open || second.workspace_open,
+        }),
+        (first, second) => first.or(second),
     }
-    delete_made_branch(host, record, undo, branch_from.as_deref())
 }
 
 /// Delete the branch a launch made at `tip`, while it is still there. What stayed, if it did.
@@ -1124,7 +1154,9 @@ fn run_launch(
         };
         sending()?;
         let opened = match pane_use {
-            PaneUse::Type => unreachable!("typed into its pane, not opened"),
+            PaneUse::Type => Err(LaunchFailure::from(
+                "a launch into the recorded pane opens no other one".to_string(),
+            )),
             PaneUse::Replace => host
                 .replace_agent_pane(pane_id, session.0, session.1, &command)
                 .map(|(pane, note)| (rex::record_id(workspace_id, &pane), pane, note))

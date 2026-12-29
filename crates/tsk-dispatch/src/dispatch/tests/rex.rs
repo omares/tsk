@@ -56,7 +56,9 @@ fn an_unrecorded_rex_launch_closes_its_tab_and_takes_worktree_and_branch_back() 
         "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/rex.log\"\n\
          case \"$1\" in api) printf '%s' '{\"window_id\":\"window:w\",\
          \"block_ids\":[\"block:b\"],\"revision\":1}' ;; \
-         window) printf '%s' '{\"windows\":[{\"window_id\":\"window:w\"}]}' ;; esac\n",
+         window) printf '%s' '{\"windows\":[{\"window_id\":\"window:w\"}]}' ;; \
+         block) printf '%s' '{\"blocks\":[{\"block_id\":\"block:b\",\
+         \"label\":\"t1-implementer\",\"window_id\":\"window:w\"}]}' ;; esac\n",
     )
     .expect("stub");
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -152,7 +154,8 @@ const STUB_TAB_CLOSE: &str =
 /// answered, so the next call sees a change. With a `gone` file, `block` calls say not
 /// found; with `kill-fails`, `session kill` fails. `session.new_split` opens `block:c`
 /// beside the anchor, fails with `split-fails`, or succeeds with an unreadable answer with
-/// `split-unreadable`; `block.close` fails with `close-fails`.
+/// `split-unreadable`; `session.new_layer` does the same with `layer-fails` and `layer-unreadable`;
+/// `block.close` fails with `close-fails`.
 /// `target.resolve` answers from `resolve.json`, else finds nothing (`resolve-missing`: a
 /// Rex without the method); `session ls` answers from `sessions.json`. A session named in
 /// `away` is one the tab moved out of: its tab and block lists are empty, and any other
@@ -927,7 +930,11 @@ fn a_rex_relaunch_adds_an_agent_block_when_its_own_was_closed_and_only_shells_ar
 /// Point the stub's blocks at `entries` (`(block, label, window)`) and its session at
 /// `windows`.
 #[cfg(unix)]
-pub(super) fn rex_layout(root: &Path, windows: &[&str], entries: &[(&str, &str, &str)]) {
+pub(in crate::dispatch) fn rex_layout(
+    root: &Path,
+    windows: &[&str],
+    entries: &[(&str, &str, &str)],
+) {
     let blocks = entries
         .iter()
         .map(|(id, label, window)| {
@@ -1335,6 +1342,7 @@ fn a_rex_launch_taken_back_closes_its_tab_where_it_moved() {
     assert_eq!(tab.as_str(), STUB_TAB);
     rex_move_tab(&root);
     fs::write(root.join("rex.log"), "").expect("log");
+    assert_eq!(host.close_workspace(&tab), Ok(WorkspaceClosed::whole()));
     host.remove_host_worktree(&tab).expect("taken back");
     let log = rex_log(&root);
     assert!(
@@ -2007,7 +2015,7 @@ fn a_renamed_agent_block_or_another_tasks_block_is_never_this_tasks_agent() {
 
     for case in [
         vec![("block:b", "renamed by hand")],
-        vec![("block:x", "t99-other")],
+        vec![("block:x", "t99-other"), ("block:b", "renamed by hand")],
     ] {
         blocks(&case);
         fs::write(root.join("rex.log"), "").expect("log");
@@ -2028,6 +2036,11 @@ fn a_renamed_agent_block_or_another_tasks_block_is_never_this_tasks_agent() {
         assert!(!log.contains("session kill"), "{case:?}: {log}");
         assert!(!log.contains("new_split"), "{case:?}: {log}");
     }
+
+    // Another task's agent is not this one's under another label.
+    blocks(&[("block:x", "t99-other")]);
+    let (route, _) = start_route_checked(&task, "you", HostKind::Rex, &mut host);
+    assert!(matches!(route, StartRoute::AgentGone { .. }), "{route:?}");
 
     // Beside another task's block, this task's own is found.
     blocks(&[("block:x", "t99-other"), ("block:b", &ours)]);

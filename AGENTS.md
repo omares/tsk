@@ -748,6 +748,9 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
   a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`). One that has
   exited runs nowhere, and is closed only while the recorded pane leads to its tab.
+- The tab of an agent that dispatches from it may hold another task's agent by now. Closing such a tab
+  closes only the task's own panes (`rex::close_agent_tab`), and unsure leaves the tab. A pane labelled
+  for another task is never read as this one's agent under another label (`rex::without_agent`).
 - That look at every session never runs on the event loop: confirming a card asks
   `inspect_still_missing`, and the close finds out what is open.
 - A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
@@ -756,6 +759,7 @@ migration or design work they imply. What the behaviour *is* lives in the docs
 - `DispatchHost::placement` says what a launch opens before its note is written, since the note has to
   say it too. `placement` in `config.toml` counts only where tsk knows its own Rex pane: never on a
   runner, nor in Herdr. A split or minimized launch records its pane, never the tab.
+  In a batch each split anchors on the one before (`last_split`), so the board's pane is halved once.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

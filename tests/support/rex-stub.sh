@@ -64,8 +64,8 @@ case "$1 $2" in
         if [ -e "$dir/split-unreadable" ]; then printf 'not json'; exit 0; fi
         printf '%s' '{"anchor_id":"block:b","block_ids":["block:c"],"split_ids":["split:s"],"revision":2}' ;;
     session.new_layer)
-        if [ -e "$dir/split-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
-        if [ -e "$dir/split-unreadable" ]; then printf 'not json'; exit 0; fi
+        if [ -e "$dir/layer-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
+        if [ -e "$dir/layer-unreadable" ]; then printf 'not json'; exit 0; fi
         printf '%s' '{"layer_id":"layer:f","block_ids":["block:c"],"revision":2}' ;;
     session.set_layer_state)
         if [ -e "$dir/layer-stays" ]; then echo 'Error: server busy' >&2; exit 1; fi

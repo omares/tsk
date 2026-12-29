@@ -320,7 +320,7 @@ The first one set decides:
 4. A new tab.
 
 - No value takes the focus from the pane you work in.
-- With several tasks marked, each one gets its own tab or pane.
+- With several tasks marked, each one gets its own tab or pane. With `split`, each pane opens beside the one before it, so yours keeps half of the space.
 - An agent always gets a tab when tsk does not know its own Rex pane, and on [another machine](/docs/dispatch/#on-another-machine).
 - Herdr ignores the setting: each dispatch gets a workspace.
 

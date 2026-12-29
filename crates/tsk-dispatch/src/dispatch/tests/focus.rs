@@ -175,6 +175,23 @@ fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
         );
         fs::write(temp.0.join("view.json"), view).expect("view");
     };
+    let blocks = |layer: &str| {
+        let block = |id: &str, label: &str, layer: &str| {
+            format!(
+                r#"{{"block_id":"{id}","label":"{label}","window_id":"window:w","layer_id":"{layer}"}}"#
+            )
+        };
+        let (board, agent) = (
+            block("block:x", "tsk", "layer:t"),
+            block("block:b", "t1-builder", layer),
+        );
+        let listed = format!(r#"{{"blocks":[{board},{agent}]}}"#);
+        fs::write(temp.0.join("blocks.json"), listed).expect("blocks");
+    };
+    blocks("layer:t");
+    focus_agent_with_host(&request(), &mut host).expect("focused");
+    assert!(temp.calls("session.view").is_empty(), "nothing floats");
+    blocks("layer:f");
     layers("");
     focus_agent_with_host(&request(), &mut host).expect("focused");
     assert!(temp.calls("set_layer_state").is_empty(), "it is in sight");
@@ -194,7 +211,43 @@ fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
 
     // Rex says whether the pane was reached: a layer that stays as it was does not.
     fs::write(temp.0.join("layer-stays"), "").expect("flag");
-    focus_agent_with_host(&request(), &mut host).expect("focused");
+    let calls = || {
+        let calls = temp.calls("api call session.");
+        [calls.len(), temp.calls("set_layer_state").len()]
+    };
+    let before = calls();
+    let focus = focus_agent_with_host(&request(), &mut host).expect("focused");
+    assert_eq!(focus, PaneFocus::Shown);
+    let asked = temp.calls("api call session.");
+    assert!(asked.last().expect("asked").contains("focus_block"));
+    // The view, the layer, and the focus.
+    assert_eq!(calls(), [before[0] + 3, before[1] + 1], "{asked:?}");
+}
+
+#[test]
+fn a_minimized_agent_is_brought_back_in_the_session_its_tab_moved_to() {
+    let temp = TempDir::new();
+    let stub = rex_stub(&temp.0, "t1-builder");
+    temp.host("session:there");
+    fs::write(temp.0.join("away"), "session:stub").expect("away");
+    let blocks = r#"{"blocks":[
+        {"block_id":"block:x","label":"tsk","window_id":"window:w","layer_id":"layer:t"},
+        {"block_id":"block:b","label":"t1-builder","window_id":"window:w","layer_id":"layer:f"}]}"#;
+    fs::write(temp.0.join("blocks.json"), blocks).expect("blocks");
+    let view = r#"{"windows":[{"layers":[
+        {"layer_id":"layer:f","state":"minimized","blocks":[{"block_id":"block:b"}]}]}]}"#;
+    fs::write(temp.0.join("view.json"), view).expect("view");
+    let here = rex::RexHere {
+        block: Some("block:b".into()),
+        session: None,
+    };
+    let focus = rex::focus_block(&stub, &here, "session:stub/block:b");
+    assert_eq!(focus, Ok(PaneFocus::Shown));
+    for method in ["set_layer_state", "focus_block"] {
+        let calls = temp.calls(method);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].contains("session:there"), "{calls:?}");
+    }
 }
 
 #[test]
