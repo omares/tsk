@@ -44,7 +44,7 @@ use crate::domain::AgentHost;
 
 use super::{
     CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PromptError, Reuse, ReviewPane,
-    ReviewPaneState, RootPaneError,
+    ReviewPaneState, RootPaneError, WorkspaceClosed,
 };
 
 /// Rex's exit status for a target that does not exist (`session target … not found`).
@@ -1108,7 +1108,8 @@ pub fn opened_place(
             continue;
         }
         let here = runs_in(&process, worktree)
-            || (one_pane && runs_where(program, &pane, worktree)? == RunsWhere::Inside);
+            || (one_pane
+                && runs_where_in(program, &pane, &process, worktree)? == RunsWhere::Inside);
         let places = match here {
             true => &mut ours,
             false => &mut unknown,
@@ -1367,18 +1368,27 @@ enum RunsWhere {
     Nothing,
 }
 
-/// Where what `pane` holds runs, seen from `worktree`. Rex reads no directory from the root-owned
-/// `login` it starts a command under on macOS: then the agent's own resume record tells.
+/// Where what `pane` holds runs, seen from `worktree`.
 fn runs_where(program: &Path, pane: &str, worktree: &Path) -> Result<RunsWhere, String> {
-    let process = match pane_process(program, pane) {
-        Ok(process) => process,
-        Err(RootPaneError::WorkspaceGone(_)) => return Ok(RunsWhere::Nothing),
-        Err(RootPaneError::Failed(reason)) => return Err(reason),
-    };
-    if foreground(&process)?.is_none() {
+    match pane_process(program, pane) {
+        Ok(process) => runs_where_in(program, pane, &process, worktree),
+        Err(RootPaneError::WorkspaceGone(_)) => Ok(RunsWhere::Nothing),
+        Err(RootPaneError::Failed(reason)) => Err(reason),
+    }
+}
+
+/// [`runs_where`] for a `process` result of `pane`. Rex reads no directory from the root-owned
+/// `login` it starts a command under on macOS: then the agent's own resume record tells.
+fn runs_where_in(
+    program: &Path,
+    pane: &str,
+    process: &Value,
+    worktree: &Path,
+) -> Result<RunsWhere, String> {
+    if foreground(process)?.is_none() {
         return Ok(RunsWhere::Nothing);
     }
-    let mut dirs: Vec<String> = process_dirs(&process).map(str::to_string).collect();
+    let mut dirs: Vec<String> = process_dirs(process).map(str::to_string).collect();
     if dirs.is_empty() {
         dirs = resume_dirs(program, pane)?;
     }
@@ -1971,34 +1981,63 @@ pub fn dispatch_open(
         return Ok(true);
     }
     match number.filter(|_| names_pane(workspace_id)) {
-        Some(number) => Ok(!reviewer_panes(program, number, worktree)?.is_empty()),
+        Some(number) => {
+            let reviewers = reviewer_panes(program, number, worktree)?;
+            Ok(!reviewers.ours.is_empty() || !reviewers.unsure.is_empty())
+        }
         None => Ok(false),
     }
 }
 
-/// The panes, in any session, where a reviewer of task `number` runs in `worktree`.
-fn reviewer_panes(program: &Path, number: u64, worktree: &Path) -> Result<Vec<String>, String> {
-    let mut panes = Vec::new();
+/// The panes labelled for reviewers of a task, in any session.
+#[derive(Default)]
+struct ReviewerPanes {
+    /// Their reviewer runs in the task's worktree.
+    ours: Vec<String>,
+    /// Rex does not say where their reviewer runs: each as its label and pane.
+    unsure: Vec<String>,
+}
+
+fn reviewer_panes(program: &Path, number: u64, worktree: &Path) -> Result<ReviewerPanes, String> {
+    let mut found = ReviewerPanes::default();
     let of_task = |label: &str| super::review::is_review_of(label, number);
     for (_, pane, label) in labelled_blocks(program, of_task)? {
-        if runs_here(program, &pane, &label, worktree)? {
-            panes.push(pane);
+        match runs_where(program, &pane, worktree)? {
+            RunsWhere::Inside => found.ours.push(pane),
+            RunsWhere::Unknown => found.unsure.push(format!("{label} in rex pane {pane}")),
+            RunsWhere::Elsewhere | RunsWhere::Nothing => {}
         }
     }
-    Ok(panes)
+    Ok(found)
 }
 
 /// Close every pane where a reviewer of task `number` runs in `worktree`, in any session: the tab
-/// they were opened in may be shared, and the pane they were opened beside may be gone.
-pub fn close_reviewers(program: &Path, number: u64, worktree: &Path) -> Result<(), String> {
+/// they were opened in may be shared, and the pane they were opened beside may be gone. One that
+/// may run there stays open and is named: a reviewer blocks nothing.
+pub fn close_reviewers(
+    program: &Path,
+    number: u64,
+    worktree: &Path,
+) -> Result<WorkspaceClosed, String> {
+    let mut done = WorkspaceClosed::default();
     for _ in 0..3 {
         let mut moved = false;
-        for pane in reviewer_panes(program, number, worktree)? {
+        let reviewers = reviewer_panes(program, number, worktree)?;
+        for pane in reviewers.ours {
             let (session, block) = split_pane(&pane)?;
-            moved |= !close_block_in(program, session, block)?;
+            let closed = close_block_in(program, session, block)?;
+            done.closed |= closed;
+            moved |= !closed;
         }
         if !moved {
-            return Ok(());
+            done.left = (!reviewers.unsure.is_empty()).then(|| {
+                format!(
+                    "left {} open: tsk cannot tell whether it runs in {}",
+                    reviewers.unsure.join(", "),
+                    worktree.display()
+                )
+            });
+            return Ok(done);
         }
     }
     Err(format!(
@@ -2016,7 +2055,7 @@ pub fn close_workspace(program: &Path, workspace_id: &str) -> Result<(), String>
     let at = workspace(workspace_id)?;
     match at.place {
         Place::Tab(window) => close_tab(program, at.session, window),
-        Place::Pane(block) => close_agent_pane(program, at, block, None),
+        Place::Pane(block) => close_agent_pane(program, at, block, None).map(|_| ()),
         Place::Session => Err(format!(
             "rex session {} is a dispatch from before tabs; close it yourself if its work is done",
             at.session
@@ -2031,21 +2070,24 @@ pub fn close_task_workspace(
     workspace_id: &str,
     number: u64,
     worktree: &Path,
-) -> Result<(), String> {
+) -> Result<WorkspaceClosed, String> {
     if workspace_id.starts_with(PENDING_PREFIX) {
-        return Ok(());
+        return Ok(WorkspaceClosed::whole());
     }
     let at = workspace(workspace_id)?;
     match at.place {
-        Place::Tab(window) => close_tab(program, at.session, window),
-        Place::Pane(block) => close_agent_pane(program, at, block, Some((number, worktree))),
-        Place::Session => close_legacy_session(program, at.session, number),
+        Place::Tab(window) => close_tab(program, at.session, window)?,
+        Place::Pane(block) => {
+            return close_agent_pane(program, at, block, Some((number, worktree)))
+        }
+        Place::Session => close_legacy_session(program, at.session, number)?,
     }
+    Ok(WorkspaceClosed::whole())
 }
 
 /// Close the recorded pane `recorded` of a `task`, wherever it is now, with the task's reviewer
-/// panes ([`close_reviewers`]) and the pane its agent runs in when that is another one in the tab.
-/// The tab and everything else in it stay. Without a task, for a launch taken back, only the
+/// panes ([`close_reviewers`], and those in the tab whose reviewer has exited) and the pane its
+/// agent runs in when that is another one in the tab. The tab and everything else in it stay. Without a task, for a launch taken back, only the
 /// recorded pane closes. One that is gone is closed.
 ///
 /// The recorded pane goes last: only it leads to the agent's other one, for a close that has to be
@@ -2055,26 +2097,40 @@ fn close_agent_pane(
     at: Workspace,
     recorded: &str,
     task: Option<(u64, &Path)>,
-) -> Result<(), String> {
-    if let Some((number, worktree)) = task {
-        close_reviewers(program, number, worktree)?;
-    }
+) -> Result<WorkspaceClosed, String> {
+    let mut done = match task {
+        Some((number, worktree)) => close_reviewers(program, number, worktree)?,
+        None => WorkspaceClosed::default(),
+    };
     for _ in 0..3 {
         let Some((session, blocks)) = workspace_blocks(program, at)? else {
-            return Ok(());
+            return Ok(done);
         };
         if let Some((number, worktree)) = task {
+            let of_task = |label: &str| super::review::is_review_of(label, number);
+            let reviewers = blocks
+                .iter()
+                .filter(|block| label_of(block).is_some_and(of_task))
+                .filter_map(id_of)
+                .filter(|id| *id != recorded);
+            for id in reviewers {
+                let pane = pane_id(&session, id);
+                if runs_where(program, &pane, worktree)? == RunsWhere::Nothing {
+                    done.closed |= close_block_in(program, &session, id)?;
+                }
+            }
             let name = format!("t{number}-");
             let found = (session.as_str(), blocks.as_slice());
             let agent = agent_among(program, found, at, Some(&name), Some(worktree))
                 .map_err(|error| error.to_string())?;
             // One that is gone has closed by itself, or moved with the recorded pane.
             if let Some(block) = agent.and_then(id_of).filter(|block| *block != recorded) {
-                close_block_in(program, &session, block)?;
+                done.closed |= close_block_in(program, &session, block)?;
             }
         }
         if close_block_in(program, &session, recorded)? {
-            return Ok(());
+            done.closed = true;
+            return Ok(done);
         }
     }
     Err(format!(

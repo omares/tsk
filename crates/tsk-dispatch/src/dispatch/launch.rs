@@ -323,7 +323,7 @@ pub(super) fn undo_here(
                     record: record.clone(),
                     inspection: CleanupInspection::default(),
                 };
-                remove_windows_worktree(host, &preview, false)
+                remove_windows_worktree(host, &preview)
                     .map(|()| host.mark_removal(workspace, false))
                     .map_err(|error| checkout(error.reason()))
             })
@@ -679,8 +679,10 @@ pub(super) fn launch_here(
                 )
             } else {
                 // The workspace was closed but the worktree is kept: open a new workspace on it.
-                host.close_left_reviewers(existing, number)
+                let left = host
+                    .close_left_reviewers(existing, number)
                     .map_err(DispatchError::Host)?;
+                warning = join_warnings(warning, left);
                 let label = workspace_label(number, &task.title);
                 let folder = Path::new(&existing.worktree);
                 let (reopened, made) = match in_folder {

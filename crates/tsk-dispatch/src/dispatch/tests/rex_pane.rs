@@ -361,6 +361,53 @@ fn cleaning_a_recorded_pane_leaves_its_tab_and_every_neighbour() {
     assert!(!worktree.exists());
 }
 
+/// A reviewer that has exited runs nowhere, so only the tab it shares with the agent leads to it.
+#[test]
+fn cleaning_a_recorded_pane_closes_the_reviewers_that_exited_beside_it() {
+    let mut shared = Shared::new("pane-clean-exited");
+    shared.holds(&[
+        ("block:r1", "review-t1-strict"),
+        ("block:b", AGENT),
+        ("block:r9", "review-t9-strict"),
+        ("block:theirs", "review-t1-other"),
+    ]);
+    shared.runs("block:r1", "");
+    shared.runs("block:r9", "");
+    shared.works_in("block:theirs", &shared.root);
+    let result = shared.clean().expect("clean");
+    assert_eq!(result.warning, None);
+    assert_eq!(shared.closed(), ["block:r1", "block:b"]);
+}
+
+#[test]
+fn a_reviewer_whose_place_is_unknown_stays_open_and_blocks_no_cleanup() {
+    let mut shared = Shared::new("pane-clean-unsure");
+    let worktree = shared.worktree();
+    shared.holds(&[("block:r1", "review-t1-strict"), ("block:b", AGENT)]);
+    shared.works_unseen("block:r1", None);
+    let result = shared.clean().expect("clean");
+    assert_eq!(result.workspace, WorkspaceCleanup::Removed);
+    let warning = result.warning.expect("named");
+    assert!(
+        warning.contains("left review-t1-strict in rex pane session:stub/block:r1 open"),
+        "{warning}"
+    );
+    assert_eq!(shared.closed(), ["block:b"]);
+    assert!(!worktree.exists());
+
+    // Alone, with the recorded pane and the worktree gone: nothing was closed.
+    let mut shared = Shared::new("pane-clean-unsure-gone");
+    shared.holds(&[("block:r1", "review-t1-strict")]);
+    shared.works_unseen("block:r1", None);
+    fs::remove_dir_all(shared.worktree()).expect("remove");
+    let result = shared.clean().expect("clean");
+    assert_eq!(result.worktree, WorktreeCleanup::Missing);
+    assert_eq!(result.workspace, WorkspaceCleanup::Missing);
+    let warning = result.workspace_warning.expect("named");
+    assert!(warning.contains("session:stub/block:r1"), "{warning}");
+    assert!(shared.closed().is_empty());
+}
+
 #[test]
 fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     let shared = Shared::new("pane-close-moves");
@@ -415,16 +462,6 @@ fn a_reviewer_that_outlived_the_recorded_pane_is_closed_before_its_worktree_goes
     shared.works_in("block:theirs", &shared.root);
     shared.works_in("block:r9", &worktree);
 
-    // One that may run there keeps the worktree.
-    shared.works_unseen("block:r1", None);
-    let refused = shared.clean().expect_err("unsure").reason();
-    assert!(
-        refused.contains("cannot tell whether review-t1-strict in rex pane"),
-        "{refused}"
-    );
-    assert!(shared.closed().is_empty());
-    assert!(worktree.exists());
-
     shared.works_unseen("block:r1", Some(&worktree));
     let result = shared.clean().expect("clean");
     assert_eq!(result.workspace, WorkspaceCleanup::Removed);
@@ -449,11 +486,6 @@ fn a_reviewer_that_outlived_its_worktree_is_closed() {
 fn a_relaunch_closes_the_reviewer_its_new_tab_would_not_lead_to() {
     let mut shared = Shared::new("pane-orphan-relaunch");
     shared.holds(&[("block:r1", "review-t1-strict")]);
-    shared.works_unseen("block:r1", None);
-    let refused = shared.relaunch().expect_err("unsure").to_string();
-    assert!(refused.contains("cannot tell"), "{refused}");
-    assert!(!rex_log(&shared.root).contains("new_window"));
-
     shared.works_in("block:r1", &shared.worktree());
     let result = shared.relaunch().expect("relaunch");
     assert_eq!(result.record.session, "session:stub/window:w");
@@ -462,6 +494,39 @@ fn a_relaunch_closes_the_reviewer_its_new_tab_would_not_lead_to() {
     assert!(
         log.find("block.close") < log.find("session.new_window"),
         "{log}"
+    );
+}
+
+#[test]
+fn a_relaunch_leaves_a_reviewer_whose_place_is_unknown_and_names_it() {
+    let mut shared = Shared::new("pane-relaunch-unsure");
+    shared.holds(&[("block:r1", "review-t1-strict")]);
+    shared.works_unseen("block:r1", None);
+    let result = shared.relaunch().expect("relaunch");
+    assert_eq!(result.record.session, "session:stub/window:w");
+    assert!(shared.closed().is_empty());
+    let warning = result.warning.expect("named");
+    assert!(warning.contains("session:stub/block:r1"), "{warning}");
+}
+
+/// The board asks this on its event loop, where a look at every session would hold it up.
+#[test]
+fn whether_a_worktree_is_still_missing_is_told_without_asking_rex() {
+    let mut shared = Shared::new("pane-still-missing");
+    shared.holds(&[]);
+    let look = |shared: &mut Shared| {
+        shared.clear_log();
+        let (state, host) = (&shared.state, &mut shared.host);
+        let preview = inspect_still_missing(state, shared.id, HostKind::Rex, host);
+        assert_eq!(rex_log(&shared.root), "");
+        preview
+    };
+    assert_eq!(look(&mut shared), None, "it is there");
+    fs::remove_dir_all(shared.worktree()).expect("remove");
+    let preview = look(&mut shared).expect("gone");
+    assert!(
+        preview.inspection.workspace_exists,
+        "for a close to find out"
     );
 }
 

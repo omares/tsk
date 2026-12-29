@@ -485,11 +485,14 @@ impl CleanupRun {
             return;
         };
         let (identifiers, _) = self.closing.take().expect("they were being closed");
-        let closed = landed.into_iter().map(|(_, warning)| match warning {
-            Some(warning) => Err(warning),
-            None => Ok(()),
-        });
-        self.workspaces.extend(identifiers.into_iter().zip(closed));
+        for (identifier, (workspace, warning)) in identifiers.into_iter().zip(landed) {
+            match warning {
+                Some(warning) => self.workspaces.push((identifier, Err(warning))),
+                // It was gone already, so there is nothing to tell.
+                None if workspace == crate::dispatch::WorkspaceCleanup::Missing => {}
+                None => self.workspaces.push((identifier, Ok(()))),
+            }
+        }
     }
 
     /// Apply landed merged checks to the rows still waiting. True when the worker may start:

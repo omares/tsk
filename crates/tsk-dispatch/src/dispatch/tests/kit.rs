@@ -500,9 +500,14 @@ impl DispatchHost for FakeHost {
         self.retry_waits += 1;
     }
 
-    fn close_task_workspace(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
+    fn close_task_workspace(
+        &mut self,
+        record: &Dispatch,
+        number: u64,
+    ) -> Result<WorkspaceClosed, String> {
         self.closed_task_ids.push((record.session.clone(), number));
-        self.close_workspace(&record.session)
+        self.close_workspace(&record.session)?;
+        Ok(WorkspaceClosed::whole())
     }
 
     fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {

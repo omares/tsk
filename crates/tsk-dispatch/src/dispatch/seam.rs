@@ -24,7 +24,7 @@ use super::{
     pr,
     reply::{run_reply_job, ReplyJob},
     review::{launch_reviewer_with_host, ReviewLaunchJob, ReviewLaunchRequest, ReviewPane},
-    HostKind, MergeRow, PrLookup, PrLookupError, PrProbe, PullRequest,
+    HostKind, MergeRow, PrLookup, PrLookupError, PrProbe, PullRequest, WorkspaceClosed,
 };
 
 /// Which shell a host launches agents through and whose filesystem rules cleanup meets.
@@ -630,13 +630,22 @@ pub trait DispatchHost {
     /// checks and removes).
     /// Close the workspace of task `number`'s dispatch, `record`. Rex needs the task to
     /// tell its agent from other work in a session a dispatch from before tabs opened.
-    fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<(), String> {
-        self.close_workspace(&record.session)
+    fn close_task_workspace(
+        &mut self,
+        record: &Dispatch,
+        _number: u64,
+    ) -> Result<WorkspaceClosed, String> {
+        self.close_workspace(&record.session)?;
+        Ok(WorkspaceClosed::whole())
     }
     /// Close the reviewers of task `number` that outlived the pane its `record` names, before a
-    /// relaunch records another one that does not lead to them.
-    fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<(), String> {
-        Ok(())
+    /// relaunch records another one that does not lead to them. Says which may be one and stay open.
+    fn close_left_reviewers(
+        &mut self,
+        _record: &Dispatch,
+        _number: u64,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
     }
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String> {
         Err("workspace close is not supported by this host".into())

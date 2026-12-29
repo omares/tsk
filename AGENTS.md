@@ -742,10 +742,14 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   any other label is never asked what it runs.
 - Labels carry a task number, and two boards may share a tab: beside a recorded pane, one counts or
   is closed only when it runs in the record's worktree (`rex::runs_where`). On macOS Rex shows only
-  `login` of an agent, so its resume record tells. One that says nothing refuses.
+  `login` of an agent, so its resume record tells. An agent whose place stays unknown refuses. A
+  reviewer blocks nothing: it stays open, and the result names its pane.
 - A recorded pane is closed with `block.close`, after the task's reviewer panes, and never with the
   tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
-  a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`).
+  a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`). One that has
+  exited runs nowhere, and is closed only while the recorded pane leads to its tab.
+- That look at every session never runs on the event loop: confirming a card asks
+  `inspect_still_missing`, and the close finds out what is open.
 - A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
   to the agent. It closes one whose agent exited (`Reuse::Replace`), and leaves one that lost its
   label (`Reuse::Add`). So launchers are named by `launcher_key`, not by the session.

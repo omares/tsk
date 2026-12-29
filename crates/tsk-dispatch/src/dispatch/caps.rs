@@ -19,6 +19,7 @@ use super::{
     BranchDeletion, CleanupInspection, CreatedWorktree, DispatchHost, FoundAgent, HostKind,
     HostPlatform, MergeCheck, OpenSessionError, PaneAgent, PaneAnchor, PrLookup, PromptError,
     PullRequest, RemovalBlock, RemovalState, RenameError, Reuse, ReviewPane, RootPaneError,
+    WorkspaceClosed,
 };
 
 macro_rules! capability_view_trait_items {
@@ -160,8 +161,8 @@ capability_view! {
     ) -> Result<CreatedWorktree, String>;
     fn remove_host_worktree(&mut self, _workspace_id: &str) -> Result<(), String>;
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String>;
-    fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<(), String>;
-    fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<(), String>;
+    fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<WorkspaceClosed, String>;
+    fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<Option<String>, String>;
     fn open_agent_session(
         &mut self,
         _near: Option<&str>,

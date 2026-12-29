@@ -15,7 +15,7 @@ use super::super::{
     launch::LaunchUndo, pr::mergeable, pr::PrProbeResult, system::REMOVAL_TIMEOUT, CleanupError,
     CleanupPlanRow, CleanupPreview, CleanupRefs, CleanupResult, Delivery, DispatchError,
     FoundAgent, Launched, LeftBehind, MergeError, MergeOutcome, MergeRow, PrLookupError,
-    RootPaneError, HERDR_WORKTREE_TIMEOUT,
+    RootPaneError, WorkspaceCleanup, WorkspaceClosed, HERDR_WORKTREE_TIMEOUT,
 };
 use super::link::{json, CallFailure, LinkError, Linked};
 use super::there::LaunchAck;
@@ -312,7 +312,11 @@ impl EnvironmentExecutor for RemoteExecutor {
     }
 
     /// A cleanup there, which finds that the worktree is gone and closes what it left open.
-    fn close_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<(), String> {
+    fn close_workspace(
+        &mut self,
+        record: &Dispatch,
+        _number: u64,
+    ) -> Result<WorkspaceClosed, String> {
         let action = ApprovedAction::Clean {
             dispatch: dispatch_of(record)?,
         };
@@ -320,9 +324,12 @@ impl EnvironmentExecutor for RemoteExecutor {
             .ask_done(wire::CLEAN, action, CLEAN)
             .map_err(|error| error.to_string())?;
         let cleaned = cleaned.map_err(|error| error.to_string())?;
-        match cleaned.workspace_warning {
-            Some(warning) => Err(warning),
-            None => Ok(()),
+        match (cleaned.workspace, cleaned.workspace_warning) {
+            (WorkspaceCleanup::Kept, Some(warning)) => Err(warning),
+            (workspace, left) => Ok(WorkspaceClosed {
+                closed: workspace != WorkspaceCleanup::Missing,
+                left,
+            }),
         }
     }
 

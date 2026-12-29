@@ -9,7 +9,7 @@ use super::super::{
     host::{self, worktree_path},
     review::ReviewPane,
     rex, CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PaneAnchor, PromptError,
-    RenameError, Reuse, RootPaneError,
+    RenameError, Reuse, RootPaneError, WorkspaceClosed,
 };
 use super::git::system_remove_git_worktree;
 use super::herdr::{
@@ -520,22 +520,24 @@ impl SystemDispatchHost {
         &mut self,
         record: &Dispatch,
         number: u64,
-    ) -> Result<(), String> {
+    ) -> Result<WorkspaceClosed, String> {
         if self.rex() {
             let worktree = Path::new(&record.worktree);
             return rex::close_task_workspace(&self.rex, &record.session, number, worktree);
         }
-        self.close_workspace_impl(&record.session)
+        self.close_workspace_impl(&record.session)?;
+        Ok(WorkspaceClosed::whole())
     }
 
     pub(super) fn close_left_reviewers_impl(
         &mut self,
         record: &Dispatch,
         number: u64,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         match self.rex() && rex::names_pane(&record.session) {
-            true => rex::close_reviewers(&self.rex, number, Path::new(&record.worktree)),
-            false => Ok(()),
+            true => rex::close_reviewers(&self.rex, number, Path::new(&record.worktree))
+                .map(|closed| closed.left),
+            false => Ok(None),
         }
     }
 
