@@ -61,6 +61,42 @@ impl Folder {
         id
     }
 
+    /// Set `checkout` of the agent's profile to `own`, and of its project and `[dispatch]` to
+    /// `others`, `None` for not set.
+    fn checkouts(&mut self, others: Option<&str>, own: &str) {
+        let others = others.map_or(String::new(), |others| {
+            let project = self.project.display();
+            format!(
+                "[dispatch]\ncheckout = \"{others}\"\n[project.'{project}']\n\
+                 checkout = \"{others}\"\n"
+            )
+        });
+        let config =
+            format!("{others}[agent.implementer]\ncommand = [\"runner\"]\ncheckout = \"{own}\"\n");
+        fs::write(self.root.join("state/config.toml"), config).expect("config");
+        self.profiles = AgentProfiles::load(self.root.join("state")).expect("profiles");
+    }
+
+    fn clean(&mut self, id: Uuid) {
+        clean_with_host(&mut self.state, id, HostKind::Rex, &mut self.host).expect("clean");
+        self.save();
+        self.close_tab();
+    }
+
+    fn previews_in_place(&mut self, id: Uuid) -> bool {
+        let base = Some("main");
+        preview_prompt(&self.state, id, &self.profiles, base, &mut self.host)
+            .expect("preview")
+            .in_place
+    }
+
+    /// `record` works in the project folder, or in the one worktree beside it.
+    fn assert_place(&self, record: &Dispatch, in_place: bool, case: &str) {
+        let worktree = Path::new(&record.worktree);
+        assert_eq!(worktree == self.project, in_place, "{case}");
+        assert_eq!(self.worktrees(), if in_place { 1 } else { 2 }, "{case}");
+    }
+
     fn save(&mut self) {
         let store = TaskStore::new(self.root.join("state"));
         store.save(&self.state).expect("save");
@@ -197,6 +233,59 @@ fn the_notes_decide_over_the_setting_both_ways() {
 }
 
 #[test]
+fn the_profile_decides_over_project_and_dispatch_and_the_notes_over_the_profile() {
+    for (others, own, notes, in_place) in [
+        ("worktree", "branch", None, true),
+        ("branch", "worktree", None, false),
+        ("branch", "branch", Some("!worktree"), false),
+        ("worktree", "worktree", Some("!branch"), true),
+    ] {
+        let case = format!("{others}, {own}, {notes:?}");
+        let mut folder = Folder::new("profile-checkout");
+        folder.checkouts(Some(others), own);
+        let id = folder.task("Fix login", notes);
+        assert_eq!(folder.previews_in_place(id), in_place, "{case}");
+        let result = folder.dispatch(id, false).expect("dispatch");
+        folder.assert_place(&result.record, in_place, &case);
+    }
+}
+
+#[test]
+fn a_relaunch_keeps_the_place_of_the_dispatch_whatever_the_profile_says_by_then() {
+    for (first, then) in [("branch", "worktree"), ("worktree", "branch")] {
+        let mut folder = Folder::new("profile-relaunch");
+        folder.checkouts(None, first);
+        let id = folder.task("Fix login", None);
+        let before = folder.dispatch(id, false).expect("dispatch").record;
+        folder.close_tab();
+        folder.checkouts(None, then);
+        let in_place = first == "branch";
+        assert_eq!(folder.previews_in_place(id), in_place, "{first}");
+        let after = folder.dispatch(id, true).expect("again").record;
+        assert_eq!(after.worktree, before.worktree, "{first}");
+        folder.assert_place(&after, in_place, first);
+    }
+}
+
+#[test]
+fn a_relaunch_after_a_cleanup_follows_the_profile_as_it_is_by_then() {
+    for (first, then) in [("branch", "worktree"), ("worktree", "branch")] {
+        let mut folder = Folder::new("profile-cleaned");
+        folder.checkouts(None, first);
+        let id = folder.task("Fix login", None);
+        folder.dispatch(id, false).expect("dispatch");
+        folder.clean(id);
+        // The task's branch stays checked out here, and git takes it in one place only.
+        folder.git(&["switch", "-q", "main"]);
+        folder.checkouts(None, then);
+        let in_place = then == "branch";
+        assert_eq!(folder.previews_in_place(id), in_place, "{then}");
+        let record = folder.dispatch(id, true).expect("again").record;
+        folder.assert_place(&record, in_place, then);
+    }
+}
+
+#[test]
 fn uncommitted_changes_refuse_a_launch_and_stay() {
     let mut folder = Folder::new("in-place-dirty");
     let id = folder.task("Fix login", None);
@@ -265,9 +354,7 @@ fn a_task_on_its_own_branch_still_refuses_beside_another() {
     let first = folder.task("First", None);
     let second = folder.task("Second", None);
     folder.dispatch(first, false).expect("first");
-    clean_with_host(&mut folder.state, first, HostKind::Rex, &mut folder.host).expect("clean");
-    folder.save();
-    folder.close_tab();
+    folder.clean(first);
     folder.dispatch(second, false).expect("second");
     folder.git(&["switch", "-q", "tsk/t1-first"]);
     let refused = folder.dispatch(first, true).expect_err("T2 is there");

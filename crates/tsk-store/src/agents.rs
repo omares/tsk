@@ -63,6 +63,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #                        and the default prompt below
 #   prompt_append = "…"  adds to the end of the prompt; setting it together
 #                        with `prompt` is a config error
+#   checkout = "branch"  where this agent works: "worktree" or "branch",
+#                        overriding `checkout` in `[project."<path>"]` and
+#                        `[dispatch]`
 #   [agent.<name>.env]   extra environment variables, as strings
 #   KEY = "value"
 #
@@ -192,7 +195,8 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   prompt_append  added after the prompt, after `[dispatch] prompt_append`
 #                  and before the profile's own `prompt_append`
 #   pull_request   "auto" or "off", overriding `[dispatch]` `pull_request`
-#   checkout       "worktree" or "branch", overriding `[dispatch]` `checkout`
+#   checkout       "worktree" or "branch", overriding `[dispatch]` `checkout`;
+#                  `[agent.<name>]` `checkout` overrides it
 #   worktrees      worktree root for this project, overriding `[dispatch]`
 #                  `worktrees`; absolute or starting with `~`
 # [project."~/code/my-app"]
@@ -227,8 +231,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #                  file. `[project."<path>"]` `worktrees` overrides it
 #   checkout       "worktree" (the default): give each task a worktree;
 #                  "branch": work on a new branch in the project's own folder,
-#                  one agent at a time. A line `!worktree` or `!branch` in a
-#                  task's notes decides for that task
+#                  one agent at a time. `[project."<path>"]` and then
+#                  `[agent.<name>]` `checkout` override it, and a line
+#                  `!worktree` or `!branch` in a task's notes overrides all
 #   prompt         replaces the default prompt for every dispatch; setting
 #                  it with `prompt_append` is an error
 #   prompt_append  added after the prompt for every dispatch, before project
@@ -451,7 +456,7 @@ impl PullRequestMode {
     }
 }
 
-/// The `checkout` of `[dispatch]` or `[project."<path>"]`.
+/// The `checkout` of `[dispatch]`, `[project."<path>"]` or `[agent.<name>]`.
 fn parse_checkout(value: &str) -> Result<CheckoutMode, String> {
     CheckoutMode::parse(value)
         .ok_or_else(|| format!("checkout {value:?} is not worktree or branch"))
@@ -683,6 +688,7 @@ impl AgentProfiles {
             prompt: None,
             prompt_append: None,
             env: BTreeMap::new(),
+            checkout: None,
         };
         Self {
             profiles: names.iter().map(|name| (name.clone(), unknown())).collect(),
@@ -831,6 +837,8 @@ pub struct AgentProfile {
     /// together with `prompt`.
     pub prompt_append: Option<String>,
     pub env: BTreeMap<String, String>,
+    /// Overrides the project's and `[dispatch]`'s `checkout`.
+    pub checkout: Option<CheckoutMode>,
 }
 
 /// `[project."<path>"]` in `config.toml`: per-repository dispatch settings.
@@ -1510,7 +1518,7 @@ pub struct DispatchSettings {
     pub prompt_append: Option<String>,
     /// Whether the default prompt asks for a pull request, unless the project says otherwise.
     pub pull_request: Option<PullRequestMode>,
-    /// Where dispatches work, unless the project says otherwise.
+    /// Where dispatches work, unless the agent's profile or the project says otherwise.
     pub checkout: Option<CheckoutMode>,
     /// Every `[project."<path>"]` entry in file order, keeping `None` when it omits
     /// `worktrees`, so the first matching table wins without falling through to a shadowed one.
@@ -1529,11 +1537,18 @@ impl DispatchSettings {
         ConfigDocument::parse(content).dispatch_settings()
     }
 
-    /// Where an agent works in a project with these settings: the project's own `checkout`, then
-    /// this one, then a worktree.
-    pub fn checkout_in(&self, project: Option<&ProjectSettings>) -> CheckoutMode {
-        let own = project.and_then(|project| project.checkout);
-        own.or(self.checkout).unwrap_or_default()
+    /// Where an agent with this profile works in a project with these settings: the first
+    /// `checkout` set by the profile, the project, or `[dispatch]`, else a worktree.
+    pub fn checkout_in(
+        &self,
+        profile: &AgentProfile,
+        project: Option<&ProjectSettings>,
+    ) -> CheckoutMode {
+        profile
+            .checkout
+            .or_else(|| project.and_then(|project| project.checkout))
+            .or(self.checkout)
+            .unwrap_or_default()
     }
 
     /// The configured worktree root for `project` and which table supplied it.
@@ -1577,16 +1592,7 @@ impl DispatchSettings {
                         .get("worktrees")
                         .map(|item| parse_worktrees(item, |message| invalid(message.to_string())))
                         .transpose()?;
-                    let string = |key: &str| {
-                        table
-                            .get(key)
-                            .map(|item| {
-                                item.as_str()
-                                    .map(str::to_string)
-                                    .ok_or_else(|| invalid(format!("{key} must be a string")))
-                            })
-                            .transpose()
-                    };
+                    let string = |key: &str| string_key(table, key).map_err(invalid);
                     let prompt = string("prompt")?;
                     let prompt_append = string("prompt_append")?;
                     if prompt.is_some() && prompt_append.is_some() {
@@ -1819,12 +1825,22 @@ fn invalid_profile(name: &str, message: impl Into<String>) -> AgentLoadError {
     }
 }
 
+/// The string under `key`, `None` when it is not set.
+fn string_key(table: &dyn TableLike, key: &str) -> Result<Option<String>, String> {
+    let string = |item: &toml_edit::Item| item.as_str().map(str::to_string);
+    table
+        .get(key)
+        .map(|item| string(item).ok_or_else(|| format!("{key} must be a string")))
+        .transpose()
+}
+
 fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, AgentLoadError> {
-    if let Some(key) = table
-        .iter()
-        .map(|(key, _)| key)
-        .find(|key| !matches!(*key, "command" | "prompt" | "prompt_append" | "env"))
-    {
+    if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
+        !matches!(
+            *key,
+            "command" | "prompt" | "prompt_append" | "env" | "checkout"
+        )
+    }) {
         return Err(invalid_profile(name, format!("unknown key {key:?}")));
     }
 
@@ -1842,26 +1858,17 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let prompt = table
-        .get("prompt")
-        .map(|item| {
-            item.as_str()
-                .map(str::to_string)
-                .ok_or_else(|| invalid_profile(name, "prompt must be a string"))
-        })
-        .transpose()?;
-
-    let prompt_append = table
-        .get("prompt_append")
-        .map(|item| {
-            item.as_str()
-                .map(str::to_string)
-                .ok_or_else(|| invalid_profile(name, "prompt_append must be a string"))
-        })
-        .transpose()?;
+    let string =
+        |key: &str| string_key(table, key).map_err(|message| invalid_profile(name, message));
+    let prompt = string("prompt")?;
+    let prompt_append = string("prompt_append")?;
     if prompt.is_some() && prompt_append.is_some() {
         return Err(invalid_profile(name, PROMPT_AND_APPEND_CONFLICT));
     }
+
+    let checkout = string("checkout")?
+        .map(|value| parse_checkout(&value).map_err(|message| invalid_profile(name, message)))
+        .transpose()?;
 
     let env = match table.get("env") {
         None => BTreeMap::new(),
@@ -1883,6 +1890,7 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
         prompt,
         prompt_append,
         env,
+        checkout,
     })
 }
 
@@ -1914,16 +1922,7 @@ fn parse_projects(
             }) {
                 return Err(refuse(&format!("unknown key {key:?}")));
             }
-            let string = |key: &str| {
-                table
-                    .get(key)
-                    .map(|item| {
-                        item.as_str()
-                            .map(str::to_string)
-                            .ok_or_else(|| refuse(&format!("{key} must be a string")))
-                    })
-                    .transpose()
-            };
+            let string = |key: &str| string_key(table, key).map_err(|message| refuse(&message));
             let review_on = string("review_on")?
                 .map(|value| parse_review_on(&value).map_err(|message| refuse(&message)))
                 .transpose()?
@@ -2712,6 +2711,7 @@ command = ["pi"]
             prompt: Some("Task T{number}\n{notes}\n{steps}".into()),
             prompt_append: None,
             env: Default::default(),
+            checkout: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2740,6 +2740,7 @@ command = ["pi"]
             prompt: None,
             prompt_append: None,
             env: Default::default(),
+            checkout: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2759,6 +2760,7 @@ command = ["pi"]
             prompt: Some("Review T{number}: {title}".into()),
             prompt_append: None,
             env: Default::default(),
+            checkout: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2776,6 +2778,7 @@ command = ["pi"]
             prompt: None,
             prompt_append: None,
             env: Default::default(),
+            checkout: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2892,29 +2895,48 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
     }
 
     #[test]
-    fn a_checkout_is_a_worktree_unless_the_project_or_dispatch_says_branch() {
-        let checkout = |config: &str| {
-            let document = ConfigDocument::parse(config);
+    fn a_checkout_is_the_first_one_set_by_profile_project_and_dispatch() {
+        use CheckoutMode::{Branch, Worktree};
+        for (own, project, dispatch, works) in [
+            (None, None, None, Worktree),
+            (None, None, Some("branch"), Branch),
+            (None, Some("branch"), None, Branch),
+            (None, Some("worktree"), Some("branch"), Worktree),
+            (Some("branch"), None, None, Branch),
+            (Some("worktree"), Some("branch"), Some("branch"), Worktree),
+            (Some("branch"), Some("worktree"), Some("worktree"), Branch),
+        ] {
+            let line = |value: Option<&str>| {
+                value.map_or(String::new(), |value| format!("checkout = \"{value}\"\n"))
+            };
+            let config = format!(
+                "[agent.pi]\ncommand = [\"pi\"]\n{}[project.\"/repos/app\"]\n{}[dispatch]\n{}",
+                line(own),
+                line(project),
+                line(dispatch)
+            );
+            let document = ConfigDocument::parse(&config);
             let profiles = document.agent_profiles().expect("profiles");
-            let dispatch = document.dispatch_settings().expect("dispatch");
-            dispatch.checkout_in(profiles.project(Path::new("/repos/app")))
-        };
-        let project = "[project.\"/repos/app\"]\ncheckout =";
-        assert_eq!(checkout(""), CheckoutMode::Worktree);
-        assert_eq!(
-            checkout("[dispatch]\ncheckout = \"branch\"\n"),
-            CheckoutMode::Branch
-        );
-        assert_eq!(
-            checkout(&format!("{project} \"branch\"\n")),
-            CheckoutMode::Branch
-        );
-        assert_eq!(
-            checkout(&format!(
-                "[dispatch]\ncheckout = \"branch\"\n{project} \"worktree\"\n"
-            )),
-            CheckoutMode::Worktree
-        );
+            let settings = document.dispatch_settings().expect("dispatch");
+            let profile = profiles.get("pi").expect("profile");
+            let project = profiles.project(Path::new("/repos/app"));
+            assert_eq!(settings.checkout_in(profile, project), works, "{config}");
+        }
+    }
+
+    #[test]
+    fn a_bad_checkout_value_is_an_error_of_its_table() {
+        for (value, says) in [
+            ("\"copy\"", "checkout \"copy\" is not worktree or branch"),
+            ("true", "checkout must be a string"),
+        ] {
+            let config = format!("[agent.pi]\ncommand = [\"pi\"]\ncheckout = {value}\n");
+            let error = AgentProfiles::parse(&config).expect_err("profile refuses");
+            assert_eq!(
+                error.to_string(),
+                format!("config.toml: agent \"pi\": {says}")
+            );
+        }
         let error = DispatchSettings::parse("[dispatch]\ncheckout = \"copy\"\n").unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -3358,6 +3380,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             prompt: Some("Do T{number}: {title}".into()),
             prompt_append: None,
             env: [("TSK_TEST_KEY".to_string(), "secret value".to_string())].into(),
+            checkout: None,
         };
         let rendered = profile.render(&RenderContext { title, ..context() }, None, None, true);
         let launchers = dir.path().join("launchers");
@@ -3475,6 +3498,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             prompt: Some("{title}".into()),
             prompt_append: None,
             env: [("API_TOKEN".to_string(), "it's secret".to_string())].into(),
+            checkout: None,
         };
         let rendered = profile.render(&context(), None, None, true);
         let script = rendered.shell_script("/state/launchers/dispatch-w1.sh");
@@ -3581,6 +3605,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
                 "a \"b\" (via tsk)".to_string(),
             )]
             .into(),
+            checkout: None,
         };
         let rendered = profile.render(
             &RenderContext {

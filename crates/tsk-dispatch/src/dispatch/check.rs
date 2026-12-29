@@ -431,7 +431,7 @@ pub fn preview_prompt(
     let live = task.dispatch.as_ref().filter(|record| !record.cleaned);
     let in_place = match (&project, live) {
         (Some(project), Some(record)) => is_project_folder(project, Path::new(&record.worktree)),
-        (Some(_), None) => works_in_place(host, task, settings, &dispatch_settings),
+        (Some(_), None) => works_in_place(host, task, profile, settings, &dispatch_settings),
         (None, _) => false,
     };
     // Where a launch would work, `None` when no root is known.

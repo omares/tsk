@@ -6,7 +6,9 @@ use std::time::SystemTime;
 
 use uuid::Uuid;
 
-use crate::agents::{AgentProfiles, DispatchSettings, ProjectSettings, RenderContext};
+use crate::agents::{
+    AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
+};
 use crate::domain::{AgentHost, CheckoutMode, Dispatch, DomainState, EnvId, Task};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -539,7 +541,7 @@ pub(super) fn launch_here(
         }
     }
     let in_place = eligible.asked.is_none()
-        && works_in_place(host, task, settings.as_ref(), &dispatch_settings);
+        && works_in_place(host, task, profile, settings.as_ref(), &dispatch_settings);
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -925,16 +927,18 @@ pub(super) fn launch_here(
     })
 }
 
-/// Whether a launch of `task` on this machine works on a branch in the project's own folder: what
-/// its notes ask for, else what `config.toml` says.
+/// Whether a launch of `task` that makes its place on this machine works on a branch in the
+/// project's own folder: what its notes ask for, else what `config.toml` says. A dispatch that is
+/// not cleaned up has its place already.
 pub(super) fn works_in_place(
     host: &impl DispatchHost,
     task: &Task,
+    profile: &AgentProfile,
     project: Option<&ProjectSettings>,
     dispatch: &DispatchSettings,
 ) -> bool {
     let asked = task.notes.as_deref().and_then(CheckoutMode::of_notes);
-    let mode = asked.unwrap_or_else(|| dispatch.checkout_in(project));
+    let mode = asked.unwrap_or_else(|| dispatch.checkout_in(profile, project));
     host.works_in_place() && mode == CheckoutMode::Branch
 }
 
