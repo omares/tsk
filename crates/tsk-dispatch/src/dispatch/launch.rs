@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use uuid::Uuid;
 
 use crate::agents::{
-    AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
+    AgentPlacement, AgentProfile, AgentProfiles, DispatchSettings, ProjectSettings, RenderContext,
 };
 use crate::domain::{AgentHost, CheckoutMode, Dispatch, DomainState, EnvId, Task};
 
@@ -545,6 +545,8 @@ pub(super) fn launch_here(
     }
     let in_place = eligible.asked.is_none()
         && works_in_place(host, task, profile, settings.as_ref(), &dispatch_settings);
+    let placement = host.placement(dispatch_settings.placement_in(profile, settings.as_ref()));
+    let shares_tab = placement != AgentPlacement::Tab;
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -575,7 +577,7 @@ pub(super) fn launch_here(
         launcher: String::new(),
         naming: None,
         tabs_before: None,
-        shares_tab: false,
+        shares_tab,
         undo: None,
     };
     let mut pane_use = PaneUse::Type;
@@ -853,7 +855,7 @@ pub(super) fn launch_here(
             name: agent.clone(),
         }),
         tabs_before,
-        shares_tab: false,
+        shares_tab,
         undo: Some(undo.clone()),
     };
     let launch = run_launch(
@@ -867,7 +869,7 @@ pub(super) fn launch_here(
             if undo.created == Created::Nothing {
                 pane_use
             } else {
-                PaneUse::New
+                PaneUse::New(placement)
             },
         ),
         &rendered,
@@ -881,7 +883,7 @@ pub(super) fn launch_here(
         },
     );
     match launch {
-        // Rex opens the tab with the launch: it replaces the provisional id. A replaced or
+        // Rex opens the tab or pane with the launch: it replaces the provisional id. A replaced or
         // added agent block keeps its tab, so only the id of a recorded pane changes.
         Ok(Some((session, _, tidied))) => {
             record.session = session;
@@ -1057,15 +1059,15 @@ pub(super) fn timed_out(reason: &str) -> bool {
 /// Type the launch line into the pane: a fixed line that runs a launcher script, deleted again
 /// when the pane never ran it. No task text and no `env` value is ever typed.
 ///
-/// A host that [`DispatchHost::launches_as_command`] instead opens a tab, labelled with
+/// A host that [`DispatchHost::launches_as_command`] instead opens a tab or pane, labelled with
 /// `session.0` in worktree `session.1`, whose command runs the launcher: its `(workspace id,
 /// pane id)` comes back. Its relaunch into a recorded pane (`reuse`, a bare shell a server
 /// restart left) labels the pane `session.0` and types the fixed line, as Herdr's does.
 /// How a launch uses the pane it was handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneUse {
-    /// A new worktree or workspace: a host that launches as a command opens a tab.
-    New,
+    /// A new worktree or workspace: a host that launches as a command opens a tab or pane.
+    New(AgentPlacement),
     /// A relaunch types into the pane, a shell left in the worktree.
     Type,
     /// A relaunch replaces the pane, whose agent exited, with a new one in its tab.
@@ -1130,8 +1132,11 @@ fn run_launch(
                 .map(|pane| (rex::record_id(workspace_id, &pane), pane, None))
                 .map_err(LaunchFailure::from)
         } else {
-            host.open_agent_session(near, session.0, session.1, &command)
-                .map(|(session, pane)| (session, pane, None))
+            let placement = match pane_use {
+                PaneUse::New(placement) => placement,
+                _ => AgentPlacement::Tab,
+            };
+            host.open_agent_session(placement, near, session.0, session.1, &command)
                 .map_err(|error| match error {
                     OpenSessionError::Failed(reason) => LaunchFailure::from(reason),
                     OpenSessionError::Uncertain(reason) => LaunchFailure {

@@ -9,7 +9,8 @@ use crate::app::cleanup::{
 use crate::app::orchestrator::handle_board_intent_with_host;
 use crate::dispatch::{
     run_cleanup_job, run_cleanup_row, CleanupError, CleanupInspection, CleanupJob, CleanupPlanRow,
-    CreatedWorktree, DispatchHost, HostKind, MergeCheck, MergeVerdict,
+    CreatedWorktree, DispatchHost, HostKind, MergeCheck, MergeVerdict, WorkspaceCleanup,
+    WorkspaceClosed,
 };
 use crate::domain::{Dispatch, DomainState, HumanStatus, ProvenanceOrigin, TaskScope, UndoEntry};
 use crate::save_recovery::SaveRecovery;
@@ -24,6 +25,10 @@ const PROJECT: &str = "/repos/bulk";
 /// what was removed. The fetching inspection is never allowed on the board's thread.
 #[derive(Default)]
 struct BulkHost {
+    /// What every close leaves open beside the workspace.
+    left_open: Option<String>,
+    /// Every workspace turns out to be closed already.
+    panes_gone: bool,
     dirty: HashSet<String>,
     missing: HashSet<String>,
     cached_merged: bool,
@@ -136,6 +141,19 @@ impl DispatchHost for BulkHost {
         }
         self.removed.push(workspace_id.to_string());
         Ok(())
+    }
+    fn close_task_workspace(
+        &mut self,
+        record: &Dispatch,
+        _: u64,
+    ) -> Result<WorkspaceClosed, String> {
+        if !self.panes_gone {
+            self.close_workspace(&record.session)?;
+        }
+        Ok(WorkspaceClosed {
+            closed: !self.panes_gone,
+            left: self.left_open.clone(),
+        })
     }
     fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {
         if let Some(error) = self.close_error.clone() {
@@ -817,7 +835,10 @@ fn a_marked_set_card_closes_a_gone_worktrees_workspace_only_on_y() {
         assert!(cleaned(&board, 0), "{intent:?}");
         if intent == BoardIntent::ConfirmCleanup {
             let run = board.model.cleanup_run().expect("run");
-            assert_eq!(run.workspaces, vec![("T1".to_string(), Ok(()))]);
+            assert_eq!(
+                run.workspaces,
+                vec![("T1".to_string(), (WorkspaceCleanup::Removed, None))]
+            );
             assert!(
                 run.summary()
                     .0
@@ -1597,7 +1618,75 @@ fn a_card_waits_for_the_workspaces_of_its_gone_worktrees() {
     let run = board.model.cleanup_run().expect("run");
     assert!(run.finished());
     let why = "could not close workspace w-clean: nobody answers".to_string();
-    assert_eq!(run.workspaces, vec![("T1".to_string(), Err(why))]);
+    assert_eq!(
+        run.workspaces,
+        vec![("T1".to_string(), (WorkspaceCleanup::Kept, Some(why)))]
+    );
+}
+
+/// A close that leaves a reviewer open has closed the workspace all the same, and one that finds
+/// nothing to close kept nothing open.
+#[test]
+fn a_card_says_that_a_workspace_closed_beside_what_stayed_open() {
+    for (panes_gone, says, counts) in [
+        (false, "gone · workspace closed ·", "1 workspace closed"),
+        (true, "gone · left r1 open", "1 already gone"),
+    ] {
+        let mut board = marked_board("left-open");
+        let mut host = BulkHost {
+            missing: HashSet::from(["/tmp/tsk-bulk-clean".to_string()]),
+            left_open: Some("left r1 open".into()),
+            panes_gone,
+            ..BulkHost::default()
+        };
+        press(&mut board, BoardIntent::Complete, &mut host);
+        host.land_all(true);
+        tick(&mut board, &mut host);
+        press(&mut board, BoardIntent::ConfirmCleanup, &mut host);
+        tick(&mut board, &mut host);
+        let (summary, clean) = board.model.cleanup_run().expect("run").summary();
+        assert!(!clean, "what stayed open is to be seen");
+        assert!(summary.ends_with(counts), "{summary}");
+        assert!(!summary.contains("workspace kept"), "{summary}");
+        let frame = super::merge_cleanup::screen(&board.model);
+        assert!(frame.contains(says), "{frame}");
+    }
+}
+
+/// The tab of an agent in a pane stays open, so the card must not offer to close a tab.
+#[test]
+fn a_card_calls_a_shared_tabs_pane_a_pane() {
+    for (session, says) in [
+        ("session:s/window:w", "agent tab"),
+        ("session:s/block:b", "agent pane"),
+    ] {
+        let mut board = marked_board("rex-noun");
+        for (id, label) in [(board.ids[0], "clean"), (board.ids[1], "dirty")] {
+            let record = Dispatch {
+                host: crate::domain::AgentHost::Rex,
+                session: session.into(),
+                ..dispatched(label)
+            };
+            board.domain.record_dispatch(id, record).expect("dispatch");
+        }
+        let mut host = BulkHost {
+            missing: HashSet::from(["/tmp/tsk-bulk-clean".to_string()]),
+            ..BulkHost::default()
+        };
+        let (domain, model) = (&mut board.domain, &mut board.model);
+        let offer = offer_bulk_cleanup_prompt_with_host(domain, model, HostKind::Rex, &mut host);
+        assert_eq!(offer.expect("offer"), BulkCleanupOffer::Prompted);
+        host.land_all(true);
+        model.poll_cleanup_check();
+        let options = model.cleanup_prompt().expect("card").options();
+        let texts: Vec<_> = options.into_iter().map(|option| option.text).collect();
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains(&format!("close T1's {says}"))),
+            "{texts:?}"
+        );
+    }
 }
 
 /// A look at a recorded Rex pane that is gone asks every session, so the card's `y` leaves it to the

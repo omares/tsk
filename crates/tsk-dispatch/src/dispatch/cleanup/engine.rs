@@ -54,7 +54,7 @@ pub fn inspect_still_missing(
         false => host_kind,
     };
     let mut preview = inspect_planned(&plan, asked, host).ok()?;
-    preview.inspection.workspace_exists |= is_pane;
+    preview.inspection.workspace_exists |= is_pane && host_kind.is_hosted();
     (!preview.inspection.worktree_exists).then_some(preview)
 }
 

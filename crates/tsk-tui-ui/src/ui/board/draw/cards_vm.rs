@@ -223,11 +223,11 @@ pub(crate) fn cleanup_run_overlay<'a>(
                         .workspaces
                         .iter()
                         .find(|(closed, _)| closed == identifier)
-                        .map(|(_, closed)| match closed {
-                            Ok(()) => format!(" · {} closed", run.noun()),
-                            Err(why) => format!(" · {why}"),
-                        })
-                        .unwrap_or_default();
+                        .map(|(_, closed)| run.closed_parts(closed))
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|part| format!(" · {part}"))
+                        .collect::<String>();
                     lines.push(CleanupCardLine::Field {
                         label: identifier.clone(),
                         value: format!("done · worktree already gone{workspace}"),

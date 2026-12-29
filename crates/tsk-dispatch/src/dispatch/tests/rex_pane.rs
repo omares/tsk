@@ -6,12 +6,14 @@ use std::time::SystemTime;
 
 use uuid::Uuid;
 
-use crate::agents::DiffSettings;
+use crate::agents::{AgentPlacement, DiffSettings};
 use crate::domain::{Dispatch, DomainState};
 
 use super::super::*;
 use super::kit::*;
-use super::rex::{rex_block_runs, rex_dispatched, rex_layout, rex_log, rex_reports};
+use super::rex::{
+    rex_block_runs, rex_dispatched, rex_dispatched_from, rex_layout, rex_log, rex_reports,
+};
 
 const PANE: &str = "session:stub/block:b";
 const AGENT: &str = "t1-implementer";
@@ -528,6 +530,9 @@ fn whether_a_worktree_is_still_missing_is_told_without_asking_rex() {
         preview.inspection.workspace_exists,
         "for a close to find out"
     );
+    let (state, host) = (&shared.state, &mut shared.host);
+    let outside = inspect_still_missing(state, shared.id, HostKind::Standalone, host);
+    assert!(!outside.expect("gone").inspection.workspace_exists);
 }
 
 #[test]
@@ -702,4 +707,200 @@ fn a_reviewer_opens_beside_the_recorded_pane_and_never_beside_a_neighbour() {
     }
     shared.holds(&[]);
     assert!(matches!(open(), Err(RootPaneError::WorkspaceGone(_))));
+}
+
+/// A dispatch by a profile with `placement`, from `block:me` in the tab `window:mine`, or from a
+/// terminal that names no block.
+fn placed(
+    name: &str,
+    placement: &str,
+    from_block: bool,
+    setup: impl FnOnce(&Path),
+) -> Result<(Dispatch, PathBuf), (DispatchError, PathBuf)> {
+    let profiles = profiles_from(&format!(
+        "[agent.implementer]\ncommand = [\"runner\"]\nplacement = \"{placement}\"\n"
+    ));
+    let here = rex::RexHere {
+        block: from_block.then(|| "block:me".into()),
+        session: Some("session:mine".into()),
+    };
+    rex_dispatched_from(name, &profiles, here, |root| {
+        let answer = serde_json::json!({"results": [{
+            "query": "block:me", "status": "resolved",
+            "target": {"kind": "block", "session_id": "session:mine",
+                "window_id": "window:mine", "block_id": "block:me"},
+        }]});
+        fs::write(root.join("resolve.json"), answer.to_string()).expect("resolve");
+        setup(root);
+    })
+    .map(|(state, id, _, root, _)| (state.get(id).unwrap().dispatch.clone().unwrap(), root))
+}
+
+/// What Rex was asked to open or change, each as its method and request.
+fn asked(root: &Path) -> Vec<(String, serde_json::Value)> {
+    rex_log(root)
+        .lines()
+        .filter_map(|line| line.strip_prefix("api call session."))
+        .map(|call| {
+            let (method, request) = call.split_once(' ').expect("a request");
+            let request = serde_json::from_str(request).expect("json");
+            (method.to_string(), request)
+        })
+        .collect()
+}
+
+#[test]
+fn the_placement_decides_what_a_launch_opens_and_records() {
+    let methods = |asked: &[(String, serde_json::Value)]| -> Vec<String> {
+        asked.iter().map(|(method, _)| method.clone()).collect()
+    };
+    let (record, root) = placed("place-tab", "tab", true, |_| {}).expect("tab");
+    assert_eq!(record.session, "session:mine/window:w");
+    assert_eq!(methods(&asked(&root)), ["new_window"]);
+    fs::remove_dir_all(root).expect("cleanup");
+
+    let (record, root) = placed("place-split", "split", true, |_| {}).expect("split");
+    assert_eq!(record.session, "session:mine/block:c");
+    let calls = asked(&root);
+    assert_eq!(methods(&calls), ["new_split"]);
+    let split = &calls[0].1;
+    assert_eq!(split["session_id"], "session:mine");
+    assert_eq!(split["anchor_id"], "block:me");
+    assert_eq!(split["focus"], false);
+    let block = &split["layout"]["block"];
+    assert_eq!(block["label"], AGENT);
+    assert_eq!(block["options"]["cwd"], record.worktree);
+    assert_eq!(block["options"]["exit"]["on_completion"], false);
+    fs::remove_dir_all(root).expect("cleanup");
+
+    let (record, root) = placed("place-min", "minimized", true, |_| {}).expect("minimized");
+    assert_eq!(record.session, "session:mine/block:c");
+    let calls = asked(&root);
+    assert_eq!(methods(&calls), ["new_layer", "set_layer_state"]);
+    let layer = &calls[0].1;
+    assert_eq!(layer["window_id"], "window:mine");
+    assert_eq!(layer["focus"], false);
+    assert_eq!(layer["layout"]["block"]["label"], AGENT);
+    assert_eq!(
+        calls[1].1,
+        serde_json::json!({"session_id": "session:mine", "layer_id": "layer:f",
+            "state": "minimized", "focus": false})
+    );
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn without_a_pane_to_open_beside_an_agent_gets_a_tab() {
+    for placement in ["split", "minimized"] {
+        let (record, root) = placed("place-nowhere", placement, false, |_| {}).expect("tab");
+        assert_eq!(record.session, "session:mine/window:w", "{placement}");
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+    let host = |kind| {
+        let here = rex::RexHere {
+            block: Some("block:me".into()),
+            session: None,
+        };
+        SystemDispatchHost::in_state_dir(std::env::temp_dir())
+            .on(kind)
+            .in_rex(here)
+    };
+    let split = AgentPlacement::Split;
+    assert_eq!(host(HostKind::Rex).placement(split), split);
+    for elsewhere in [host(HostKind::Rex).serving(), host(HostKind::Herdr)] {
+        assert_eq!(elsewhere.placement(split), AgentPlacement::Tab);
+    }
+}
+
+#[test]
+fn an_agent_that_could_not_be_minimized_runs_and_is_recorded() {
+    let mut shared = Shared::new("place-stays");
+    fs::write(shared.root.join("layer-stays"), "").expect("flag");
+    shared.resolves("session:stub");
+    let here = rex::RexHere {
+        block: Some("block:b".into()),
+        session: None,
+    };
+    // Rex named no tab for the block: nothing opens in a tab that tsk is not in.
+    let open = |shared: &Shared| {
+        let (rex, minimized) = (shared.root.join("rex"), AgentPlacement::Minimized);
+        rex::open_pane(
+            &rex,
+            minimized,
+            &here,
+            AGENT,
+            &shared.root,
+            &["true".into()],
+        )
+    };
+    shared.clear_log();
+    assert!(matches!(open(&shared), Err(OpenSessionError::Failed(_))));
+    assert!(!rex_log(&shared.root).contains("new_layer"));
+    let answer = fs::read_to_string(shared.root.join("resolve.json")).expect("resolve");
+    let answer = answer.replace("\"kind\"", "\"window_id\":\"window:w\",\"kind\"");
+    fs::write(shared.root.join("resolve.json"), answer).expect("resolve");
+    let (pane, note) = open(&shared).expect("open");
+    assert_eq!(pane, SPLIT);
+    let note = note.expect("said");
+    assert!(note.contains("could not be minimized"), "{note}");
+    // Nothing opens beside a recorded pane that is still there.
+    let command = ["true".to_string()];
+    let (worktree, near) = (shared.worktree(), Some(PANE));
+    let split = AgentPlacement::Split;
+    let refused = shared
+        .host
+        .open_agent_session(split, near, AGENT, &worktree, &command);
+    assert!(
+        matches!(&refused, Err(OpenSessionError::Failed(why)) if why.contains("still open")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_pane_that_rex_does_not_name_is_looked_for_as_a_pane() {
+    for placement in ["split", "minimized"] {
+        let unreadable = |root: &Path| fs::write(root.join("split-unreadable"), "").expect("flag");
+        let Err((error, root)) = placed("place-unsure", placement, true, unreadable) else {
+            panic!("recorded a pane nobody named");
+        };
+        let error = error.to_string();
+        assert!(
+            error.contains("t1-implementer pane may have opened"),
+            "{error}"
+        );
+        assert!(error.contains(" kept"), "the worktree stays: {error}");
+        assert!(!rex_log(&root).contains("block.close"));
+        let notes: Vec<_> = fs::read_dir(root.join("state/launching"))
+            .expect("notes")
+            .filter_map(|entry| fs::read_to_string(entry.expect("entry").path()).ok())
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.replace(' ', "").contains("\"shares_tab\":true")),
+            "{notes:?}"
+        );
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+}
+
+#[test]
+fn a_relaunch_whose_pane_is_gone_opens_by_the_setting_of_now() {
+    let mut shared = Shared::new("place-again");
+    shared.holds(&[]);
+    let config = "[agent.implementer]\ncommand = [\"runner\"]\nplacement = \"split\"\n";
+    shared.profiles = profiles_from(config);
+    // Rex is asked session by session, so each block is found where it is.
+    fs::write(shared.root.join("resolve-missing"), "").expect("flag");
+    shared.host = SystemDispatchHost::in_state_dir(shared.root.join("state"))
+        .on(HostKind::Rex)
+        .with_rex(shared.root.join("rex"))
+        .in_rex(rex::RexHere {
+            block: Some("block:board".into()),
+            session: None,
+        });
+    let result = shared.relaunch().expect("relaunch");
+    assert_eq!(result.record.session, SPLIT);
+    let log = rex_log(&shared.root);
+    assert!(log.contains("\"anchor_id\":\"block:board\""), "{log}");
 }

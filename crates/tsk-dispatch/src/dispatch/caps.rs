@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::agents::MergeMethod;
+use crate::agents::{AgentPlacement, MergeMethod};
 use crate::domain::Dispatch;
 
 use super::{
@@ -163,13 +163,15 @@ capability_view! {
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String>;
     fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<WorkspaceClosed, String>;
     fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<Option<String>, String>;
+    fn placement(&self, _wanted: AgentPlacement) -> AgentPlacement;
     fn open_agent_session(
         &mut self,
+        _placement: AgentPlacement,
         _near: Option<&str>,
         _label: &str,
         _worktree: &Path,
         _command: &[String],
-    ) -> Result<(String, String), OpenSessionError>;
+    ) -> Result<(String, String, Option<String>), OpenSessionError>;
     fn launches_as_command(&self) -> bool;
     fn root_pane(&mut self, workspace_id: &str) -> Result<String, RootPaneError>;
     fn reusable_pane(

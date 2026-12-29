@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
-use crate::agents::AgentProfiles;
+use crate::agents::{AgentPlacement, AgentProfiles};
 use crate::domain::{AgentHost, DomainState};
 #[cfg(unix)]
 use crate::domain::{ProvenanceOrigin, TaskScope};
@@ -237,7 +237,7 @@ pub(super) type RexDispatched = (DomainState, Uuid, SystemDispatchHost, PathBuf,
 /// [`rex_dispatched`] from the Rex terminal `here`, with `setup` run on the stub's root
 /// before the dispatch.
 #[cfg(unix)]
-fn rex_dispatched_from(
+pub(super) fn rex_dispatched_from(
     name: &str,
     profiles: &AgentProfiles,
     here: rex::RexHere,
@@ -1322,8 +1322,14 @@ fn a_rex_launch_taken_back_closes_its_tab_where_it_moved() {
     let created = host
         .create_worktree(&project, "tsk/t1-moved", Some("main"), "t1-implementer")
         .expect("worktree");
-    let (tab, _) = host
-        .open_agent_session(None, "t1-implementer", &created.path, &["true".into()])
+    let (tab, _, _) = host
+        .open_agent_session(
+            AgentPlacement::Tab,
+            None,
+            "t1-implementer",
+            &created.path,
+            &["true".into()],
+        )
         .map_err(|error| format!("{error:?}"))
         .expect("tab");
     assert_eq!(tab.as_str(), STUB_TAB);

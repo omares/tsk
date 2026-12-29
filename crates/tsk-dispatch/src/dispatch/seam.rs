@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::agents::{DispatchSettings, MergeMethod, WorktreeSource};
+use crate::agents::{AgentPlacement, DispatchSettings, MergeMethod, WorktreeSource};
 use crate::domain::Dispatch;
 
 use uuid::Uuid;
@@ -71,12 +71,12 @@ impl From<String> for RootPaneError {
     }
 }
 
-/// Why [`DispatchHost::open_agent_session`] has no tab to hand back.
+/// Why [`DispatchHost::open_agent_session`] has no tab or pane to hand back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenSessionError {
-    /// No tab opened, or the one that opened was closed again.
+    /// None opened, or the one that opened was closed again.
     Failed(String),
-    /// The host took the request but its answer names no tab: one may be open, running the
+    /// The host took the request but its answer names none: one may be open, running the
     /// agent in the worktree, so the checkout stays.
     Uncertain(String),
 }
@@ -566,16 +566,23 @@ pub trait DispatchHost {
     fn launches_as_command(&self) -> bool {
         false
     }
-    /// Open the tab that runs `command` in `worktree`, labelled `label`: `(workspace id,
-    /// pane id)`. `near` is the workspace a relaunch replaces, whose session the tab goes back
-    /// to while it is open. Only a host that [`Self::launches_as_command`] has one.
+    /// Where an agent opens whose settings say `wanted`: in a tab, unless this host runs in a pane
+    /// that it can open another one beside.
+    fn placement(&self, _wanted: AgentPlacement) -> AgentPlacement {
+        AgentPlacement::Tab
+    }
+    /// Open the tab or pane that runs `command` in `worktree`, labelled `label`: `(workspace id,
+    /// pane id, note)`, with a note on what did not go as asked. `placement` is what
+    /// [`Self::placement`] gave. `near` is the workspace a relaunch replaces, whose session a tab
+    /// goes back to while it is open. Only a host that [`Self::launches_as_command`] has one.
     fn open_agent_session(
         &mut self,
+        _placement: AgentPlacement,
         _near: Option<&str>,
         _label: &str,
         _worktree: &Path,
         _command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
         Err(OpenSessionError::Failed(
             "this host cannot open an agent session".into(),
         ))

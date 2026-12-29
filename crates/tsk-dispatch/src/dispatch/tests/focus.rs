@@ -162,6 +162,42 @@ fn the_agents_own_block_gets_the_focus_and_the_app_stays_on_its_session() {
 }
 
 #[test]
+fn a_minimized_agent_comes_back_before_it_gets_the_focus() {
+    let temp = TempDir::new();
+    rex_stub(&temp.0, "t1-builder");
+    let mut host = temp.host("session:stub");
+    let layers = |state: &str| {
+        let view = format!(
+            r#"{{"windows":[{{"layers":[
+                {{"layer_id":"layer:t","blocks":[{{"block_id":"block:x"}}]}},
+                {{"layer_id":"layer:o","state":"minimized","blocks":[{{"block_id":"block:o"}}]}},
+                {{"layer_id":"layer:f"{state},"blocks":[{{"block_id":"block:b"}}]}}]}}]}}"#
+        );
+        fs::write(temp.0.join("view.json"), view).expect("view");
+    };
+    layers("");
+    focus_agent_with_host(&request(), &mut host).expect("focused");
+    assert!(temp.calls("set_layer_state").is_empty(), "it is in sight");
+
+    layers(r#","state":"minimized""#);
+    let focus = focus_agent_with_host(&request(), &mut host).expect("focused");
+    assert_eq!(focus, PaneFocus::Shown);
+    let calls = temp.calls("api call session.");
+    let [.., restored, focused] = calls.as_slice() else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(
+        restored,
+        r#"api call session.set_layer_state {"focus":true,"layer_id":"layer:f","session_id":"session:stub","state":"normal"}"#
+    );
+    assert!(focused.contains("session.focus_block"), "{focused}");
+
+    // Rex says whether the pane was reached: a layer that stays as it was does not.
+    fs::write(temp.0.join("layer-stays"), "").expect("flag");
+    focus_agent_with_host(&request(), &mut host).expect("focused");
+}
+
+#[test]
 fn an_agent_in_another_session_is_shown_by_the_app_or_said_to_be_there() {
     let temp = TempDir::new();
     rex_stub(&temp.0, "t1-builder");

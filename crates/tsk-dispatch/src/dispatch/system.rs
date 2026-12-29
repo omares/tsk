@@ -10,7 +10,7 @@ mod terminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::agents::{DispatchSettings, MergeMethod, WorktreeSource};
+use crate::agents::{AgentPlacement, DispatchSettings, MergeMethod, WorktreeSource};
 use crate::domain::Dispatch;
 use crate::worker_hub::WorkerWaker;
 
@@ -425,14 +425,19 @@ impl DispatchHost for SystemDispatchHost {
         self.launches_as_command_impl()
     }
 
+    fn placement(&self, wanted: AgentPlacement) -> AgentPlacement {
+        self.placement_impl(wanted)
+    }
+
     fn open_agent_session(
         &mut self,
+        placement: AgentPlacement,
         near: Option<&str>,
         label: &str,
         worktree: &Path,
         command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
-        self.open_agent_session_impl(near, label, worktree, command)
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
+        self.open_agent_session_impl(placement, near, label, worktree, command)
     }
 
     fn inspect_cleanup(

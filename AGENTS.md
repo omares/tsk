@@ -753,6 +753,9 @@ migration or design work they imply. What the behaviour *is* lives in the docs
 - A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
   to the agent. It closes one whose agent exited (`Reuse::Replace`), and leaves one that lost its
   label (`Reuse::Add`). So launchers are named by `launcher_key`, not by the session.
+- `DispatchHost::placement` says what a launch opens before its note is written, since the note has to
+  say it too. `placement` in `config.toml` counts only where tsk knows its own Rex pane: never on a
+  runner, nor in Herdr. A split or minimized launch records its pane, never the tab.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

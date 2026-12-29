@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::agents::AgentPlacement;
 use crate::domain::Dispatch;
 
 use super::super::{
@@ -121,13 +122,21 @@ impl SystemDispatchHost {
         self.rex()
     }
 
+    pub(super) fn placement_impl(&self, wanted: AgentPlacement) -> AgentPlacement {
+        match self.rex() && !self.serving && self.rex_here.pane().is_some() {
+            true => wanted,
+            false => AgentPlacement::Tab,
+        }
+    }
+
     pub(super) fn open_agent_session_impl(
         &mut self,
+        placement: AgentPlacement,
         near: Option<&str>,
         label: &str,
         worktree: &Path,
         command: &[String],
-    ) -> Result<(String, String), OpenSessionError> {
+    ) -> Result<(String, String, Option<String>), OpenSessionError> {
         if !self.rex() {
             return Err(OpenSessionError::Failed(
                 "this host cannot open an agent session".into(),
@@ -140,8 +149,16 @@ impl SystemDispatchHost {
             },
             false => self.rex_here.clone(),
         };
-        let session = rex::tab_session(&self.rex, near, &here)?;
-        let opened = rex::open_tab(&self.rex, &session, label, worktree, command)?;
+        let opened = if placement == AgentPlacement::Tab {
+            let session = rex::tab_session(&self.rex, near, &here)?;
+            let (tab, pane) = rex::open_tab(&self.rex, &session, label, worktree, command)?;
+            (tab, pane, None)
+        } else {
+            rex::refuse_open(&self.rex, near)?;
+            let (pane, note) =
+                rex::open_pane(&self.rex, placement, &here, label, worktree, command)?;
+            (pane.clone(), pane, note)
+        };
         // Re-key the worktree to the session: a record save that fails after this undoes the
         // launch by the session id, and must still find the worktree to take back.
         let pending = self

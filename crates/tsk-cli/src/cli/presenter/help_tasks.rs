@@ -241,6 +241,10 @@ pub fn dispatch_help() -> CliOutput {
                         "worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. The first one set decides: a line !worktree or !branch in the notes, [agent.<name>], [project.\"<path>\"], [dispatch]",
                     ),
                     (
+                        "placement",
+                        "in Rex. tab (default): a new tab; split: a pane beside yours; minimized: a minimized pane in your tab. The first one set decides: [agent.<name>], [project.\"<path>\"], [dispatch]",
+                    ),
+                    (
                         "pull_request",
                         "in [dispatch] or [project.\"<path>\"]; auto (default): the default prompt asks for a pull request when the repository has a remote; off: never",
                     ),

@@ -342,7 +342,7 @@ fn on_disk(board: &Board, index: usize) -> HumanStatus {
         .status
 }
 
-fn screen(model: &BoardModel) -> String {
+pub(super) fn screen(model: &BoardModel) -> String {
     use ratatui_core::backend::TestBackend;
     use ratatui_core::terminal::Terminal;
     let mut terminal = Terminal::new(TestBackend::new(110, 30)).expect("terminal");

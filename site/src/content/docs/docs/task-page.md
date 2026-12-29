@@ -243,6 +243,7 @@ In Rex, press `ctrl+g` on the board or the task page to go to the pane the task'
 
 - The task needs a [dispatch](/docs/dispatch/#dispatch) on this machine whose agent is still running. Its status does not matter.
 - It works after you moved the agent's tab, also to another session.
+- An agent in a [minimized pane](/docs/dispatch/#tab-or-pane) comes back into view.
 - For an agent in another session, tsk asks the Rex app that shows your board to show that session. When no app does, or when two apps show your board, the status row tells you to switch.
 - With tasks marked, `ctrl+g` goes to the agent of the task under the cursor.
 - Agents in Herdr cannot be reached this way.
