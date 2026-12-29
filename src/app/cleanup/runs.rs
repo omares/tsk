@@ -141,7 +141,6 @@ pub fn poll_cleanup_runs(
                                             ),
                                         )
                                     }),
-                                worktree_gone,
                                 workspace: worktree_gone
                                     .then(|| (result.workspace, result.workspace_warning.clone())),
                                 warning: result.warning.clone(),

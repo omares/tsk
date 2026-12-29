@@ -149,16 +149,7 @@ impl SystemDispatchHost {
             },
             false => self.rex_here.clone(),
         };
-        let opened = if placement == AgentPlacement::Tab {
-            let session = rex::tab_session(&self.rex, near, &here)?;
-            let (tab, pane) = rex::open_tab(&self.rex, &session, label, worktree, command)?;
-            (tab, pane, None)
-        } else {
-            rex::refuse_open(&self.rex, near)?;
-            let (pane, note) =
-                rex::open_pane(&self.rex, placement, &here, label, worktree, command)?;
-            (pane.clone(), pane, note)
-        };
+        let opened = rex::open_agent(&self.rex, placement, near, &here, label, worktree, command)?;
         // Re-key the worktree to the session: a record save that fails after this undoes the
         // launch by the session id, and must still find the worktree to take back.
         let pending = self

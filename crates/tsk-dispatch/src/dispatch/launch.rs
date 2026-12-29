@@ -546,7 +546,6 @@ pub(super) fn launch_here(
     let in_place = eligible.asked.is_none()
         && works_in_place(host, task, profile, settings.as_ref(), &dispatch_settings);
     let placement = host.placement(dispatch_settings.placement_in(profile, settings.as_ref()));
-    let shares_tab = placement != AgentPlacement::Tab;
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -577,7 +576,7 @@ pub(super) fn launch_here(
         launcher: String::new(),
         naming: None,
         tabs_before: None,
-        shares_tab,
+        shares_tab: PaneUse::New(placement).shares_tab(),
         undo: None,
     };
     let mut pane_use = PaneUse::Type;
@@ -843,6 +842,9 @@ pub(super) fn launch_here(
         true => own_launcher(&launcher_key(&record)),
         false => record.session.clone(),
     };
+    if undo.created != Created::Nothing {
+        pane_use = PaneUse::New(placement);
+    }
     let mut note = LaunchNote {
         stage: LaunchStage::Launching,
         project: project.to_path_buf(),
@@ -855,7 +857,7 @@ pub(super) fn launch_here(
             name: agent.clone(),
         }),
         tabs_before,
-        shares_tab,
+        shares_tab: pane_use.shares_tab(),
         undo: Some(undo.clone()),
     };
     let launch = run_launch(
@@ -863,15 +865,7 @@ pub(super) fn launch_here(
         platform,
         powershell.as_deref(),
         &launcher,
-        (
-            &record.session,
-            &pane_id,
-            if undo.created == Created::Nothing {
-                pane_use
-            } else {
-                PaneUse::New(placement)
-            },
-        ),
+        (&record.session, &pane_id, pane_use),
         &rendered,
         (&agent, Path::new(&record.worktree)),
         // A relaunch's new tab goes back to the recorded tab's session while it is open.
@@ -1077,6 +1071,13 @@ enum PaneUse {
     Add,
 }
 
+impl PaneUse {
+    /// Whether the launch opens a new place that is one pane of a tab it shares.
+    fn shares_tab(self) -> bool {
+        matches!(self, Self::New(placement) if placement != AgentPlacement::Tab)
+    }
+}
+
 /// Launch the agent: `Some((session, pane, note))` when a host that launches as a command
 /// opened its pane, with a note on anything the launch could not tidy.
 ///
@@ -1121,29 +1122,26 @@ fn run_launch(
                 launcher_command(powershell, &launcher)
             }
         };
-        let opened = if let Err(reason) = sending() {
-            Err(LaunchFailure::from(reason))
-        } else if pane_use == PaneUse::Replace {
-            host.replace_agent_pane(pane_id, session.0, session.1, &command)
+        sending()?;
+        let opened = match pane_use {
+            PaneUse::Type => unreachable!("typed into its pane, not opened"),
+            PaneUse::Replace => host
+                .replace_agent_pane(pane_id, session.0, session.1, &command)
                 .map(|(pane, note)| (rex::record_id(workspace_id, &pane), pane, note))
-                .map_err(LaunchFailure::from)
-        } else if pane_use == PaneUse::Add {
-            host.add_agent_pane(pane_id, session.0, session.1, &command)
+                .map_err(LaunchFailure::from),
+            PaneUse::Add => host
+                .add_agent_pane(pane_id, session.0, session.1, &command)
                 .map(|pane| (rex::record_id(workspace_id, &pane), pane, None))
-                .map_err(LaunchFailure::from)
-        } else {
-            let placement = match pane_use {
-                PaneUse::New(placement) => placement,
-                _ => AgentPlacement::Tab,
-            };
-            host.open_agent_session(placement, near, session.0, session.1, &command)
+                .map_err(LaunchFailure::from),
+            PaneUse::New(placement) => host
+                .open_agent_session(placement, near, session.0, session.1, &command)
                 .map_err(|error| match error {
                     OpenSessionError::Failed(reason) => LaunchFailure::from(reason),
                     OpenSessionError::Uncertain(reason) => LaunchFailure {
                         error: DispatchError::Host(reason),
                         started: Started::TabUnknown,
                     },
-                })
+                }),
         };
         return opened.map(Some);
     }

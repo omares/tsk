@@ -290,11 +290,8 @@ pub fn open_beside_here(
     cwd: &Path,
     command: &[String],
 ) -> Result<String, String> {
-    let anchor = here
-        .block
-        .as_deref()
-        .ok_or("tsk does not know which Rex pane it runs in: REX_BLOCK is not set")?;
-    let session = here_session(program, here)?;
+    let anchor = here.known_pane()?;
+    let (session, _) = open_block_place(program, anchor)?;
     let request = beside_request(&session, anchor, label, cwd, command, &inherited_path());
     match send_split(program, &session, label, &request) {
         Ok(block) => Ok(pane_id(&session, &block)),
@@ -399,7 +396,7 @@ pub fn focus_block(program: &Path, here: &RexHere, pane: &str) -> Result<PaneFoc
     }
     if let Some(layer) = minimized_layer(program, session, block) {
         // The focus below says whether the pane was reached.
-        let _ = set_layer(program, session, &layer, "normal", true);
+        let _ = set_layer(program, session, &layer, false);
     }
     let request = json!({"session_id": session, "block_id": block}).to_string();
     rex_json(rex(
@@ -421,10 +418,9 @@ fn select_session(program: &Path, here: &str, session: &str, block: &str) -> boo
     let Some(client) = app_client(program, here) else {
         return false;
     };
-    let target = resolve(program, "block", block).ok().flatten();
-    let window = target
-        .as_ref()
-        .and_then(|target| target.get("window_id")?.as_str())
+    let place = block_place(program, block).ok().flatten();
+    let window = place
+        .and_then(|(_, window)| window)
         .map(|window| format!("window_id={window}"));
     let session = format!("session_id={session}");
     let mut args = vec!["do", "session.select", session.as_str()];
@@ -735,22 +731,44 @@ pub fn layer_request(
     })
 }
 
-/// Open the agent's block in the tab tsk runs in, beside tsk's own pane or minimized: its pane id,
-/// and a note when it could not be minimized. The agent runs either way.
-pub fn open_pane(
+/// Open the agent's block where `placement` says: `(tab or pane id, pane id, note)`. Refuses while the
+/// place `near` that it replaces is still open.
+pub fn open_agent(
     program: &Path,
     placement: AgentPlacement,
+    near: Option<&str>,
+    here: &RexHere,
+    label: &str,
+    cwd: &Path,
+    command: &[String],
+) -> Result<(String, String, Option<String>), OpenSessionError> {
+    let minimized = match placement {
+        AgentPlacement::Tab => {
+            let session = tab_session(program, near, here)?;
+            let (tab, pane) = open_tab(program, &session, label, cwd, command)?;
+            return Ok((tab, pane, None));
+        }
+        AgentPlacement::Split => false,
+        AgentPlacement::Minimized => true,
+    };
+    refuse_open(program, near)?;
+    let (pane, note) = open_pane(program, minimized, here, label, cwd, command)?;
+    Ok((pane.clone(), pane, note))
+}
+
+/// Open the agent's block in the tab tsk runs in, beside tsk's own pane or `minimized`: its pane id,
+/// and a note when it could not be minimized. The agent runs either way.
+fn open_pane(
+    program: &Path,
+    minimized: bool,
     here: &RexHere,
     label: &str,
     cwd: &Path,
     command: &[String],
 ) -> Result<(String, Option<String>), OpenSessionError> {
-    let anchor = here
-        .pane()
-        .ok_or_else(|| "tsk does not know which Rex pane it runs in".to_string())?;
+    let anchor = here.known_pane()?;
     let (session, window) = open_block_place(program, anchor)?;
     let path = inherited_path();
-    let minimized = placement == AgentPlacement::Minimized;
     let (method, request) = if minimized {
         let window =
             window.ok_or_else(|| format!("rex gave no readable tab for {anchor} in {session}"))?;
@@ -770,7 +788,7 @@ pub fn open_pane(
     )?;
     let note = minimized
         .then(|| match answer.get("layer_id").and_then(Value::as_str) {
-            Some(layer) => set_layer(program, &session, layer, "minimized", false),
+            Some(layer) => set_layer(program, &session, layer, true),
             None => Err("rex did not name its layer".into()),
         })
         .and_then(Result::err)
@@ -778,14 +796,10 @@ pub fn open_pane(
     Ok((pane_id(&session, &block), note))
 }
 
-/// Minimize the floating pane `layer`, or bring it back (`normal`), with the focus if asked.
-fn set_layer(
-    program: &Path,
-    session: &str,
-    layer: &str,
-    state: &str,
-    focus: bool,
-) -> Result<(), String> {
+/// Minimize the floating pane `layer`, or bring it back with the focus.
+fn set_layer(program: &Path, session: &str, layer: &str, minimized: bool) -> Result<(), String> {
+    let state = if minimized { "minimized" } else { "normal" };
+    let focus = !minimized;
     let request = json!({"session_id": session, "layer_id": layer, "state": state, "focus": focus});
     let call = [
         "api",
@@ -829,6 +843,12 @@ impl RexHere {
         self.block
             .as_deref()
             .filter(|block| !block.trim().is_empty())
+    }
+
+    fn known_pane(&self) -> Result<&str, String> {
+        self.pane().ok_or_else(|| {
+            "tsk does not know which Rex pane it runs in: REX_BLOCK is not set".to_string()
+        })
     }
 }
 

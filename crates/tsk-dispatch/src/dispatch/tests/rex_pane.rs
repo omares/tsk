@@ -824,9 +824,10 @@ fn an_agent_that_could_not_be_minimized_runs_and_is_recorded() {
     // Rex named no tab for the block: nothing opens in a tab that tsk is not in.
     let open = |shared: &Shared| {
         let (rex, minimized) = (shared.root.join("rex"), AgentPlacement::Minimized);
-        rex::open_pane(
+        rex::open_agent(
             &rex,
             minimized,
+            None,
             &here,
             AGENT,
             &shared.root,
@@ -839,8 +840,8 @@ fn an_agent_that_could_not_be_minimized_runs_and_is_recorded() {
     let answer = fs::read_to_string(shared.root.join("resolve.json")).expect("resolve");
     let answer = answer.replace("\"kind\"", "\"window_id\":\"window:w\",\"kind\"");
     fs::write(shared.root.join("resolve.json"), answer).expect("resolve");
-    let (pane, note) = open(&shared).expect("open");
-    assert_eq!(pane, SPLIT);
+    let (place, pane, note) = open(&shared).expect("open");
+    assert_eq!((place.as_str(), pane.as_str()), (SPLIT, SPLIT));
     let note = note.expect("said");
     assert!(note.contains("could not be minimized"), "{note}");
     // Nothing opens beside a recorded pane that is still there.

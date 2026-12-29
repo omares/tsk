@@ -350,9 +350,7 @@ pub enum CleanupRowState {
     /// Removed. `branch_kept` holds the short and full reason the branch stayed, if it did.
     Cleaned {
         branch_kept: Option<(String, String)>,
-        /// The worktree was already gone when the worker reached it.
-        worktree_gone: bool,
-        /// What became of that gone worktree's workspace.
+        /// What became of the workspace, when the worktree was already gone as the worker reached it.
         workspace: Option<ClosedWorkspace>,
         /// The cleanup's fetch warning.
         warning: Option<String>,
@@ -369,7 +367,6 @@ impl CleanupRowState {
     pub fn cleaned(branch_kept: Option<(String, String)>) -> Self {
         Self::Cleaned {
             branch_kept,
-            worktree_gone: false,
             workspace: None,
             warning: None,
         }
@@ -454,6 +451,26 @@ pub struct CleanupRun {
     pub closing: Option<(Vec<String>, crate::dispatch::CloseJob)>,
 }
 
+/// What `records` ran in: a Herdr `workspace`, or a Rex `tab` or `pane`. A cleanup only touches records
+/// of the host it runs in. With one agent in a pane that shares its tab, none is called a tab.
+pub fn agents_noun<'a>(records: impl Iterator<Item = &'a crate::domain::Dispatch>) -> &'static str {
+    let nouns = records.map(|record| AgentHost::noun_of(&record.session));
+    nouns
+        .reduce(|first, next| if next == "pane" { next } else { first })
+        .unwrap_or("workspace")
+}
+
+/// What closing the workspace of `record`, whose worktree was gone, did, and what stayed open beside
+/// it. One that was closed before leaves nothing to tell.
+pub fn closed_parts(
+    record: Option<&crate::domain::Dispatch>,
+    (did, why): &ClosedWorkspace,
+) -> Vec<String> {
+    let closed = (*did == WorkspaceCleanup::Removed)
+        .then(|| format!("{} closed", agents_noun(record.into_iter())));
+    closed.into_iter().chain(why.clone()).collect()
+}
+
 /// One pull request a cleanup card's `m` merged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPr {
@@ -529,21 +546,10 @@ impl CleanupRun {
         format!("cleaning {} of {total}…", (landed + 1).min(total.max(1)))
     }
 
-    /// What closing a gone worktree's workspace did, and what stayed open beside it. One that was
-    /// closed before leaves nothing to tell.
-    pub fn closed_parts(&self, (did, why): &ClosedWorkspace) -> Vec<String> {
-        let closed = (*did == WorkspaceCleanup::Removed).then(|| format!("{} closed", self.noun()));
-        closed.into_iter().chain(why.clone()).collect()
-    }
-
-    /// What this run's agents ran in: a Herdr `workspace`, or a Rex `tab` or `pane`. A cleanup only
-    /// touches records of the host it runs in, and names all of them as the first.
-    pub fn noun(&self) -> &'static str {
-        self.plan
-            .first()
-            .map(|row| &row.record)
-            .or_else(|| self.rows.iter().find_map(|row| row.inspected.as_ref()))
-            .map_or("workspace", |record| AgentHost::noun_of(&record.session))
+    /// What this run's agents ran in, for a line about all of them.
+    fn noun(&self) -> &'static str {
+        let rows = self.rows.iter().filter_map(|row| row.inspected.as_ref());
+        agents_noun(self.plan.iter().map(|row| &row.record).chain(rows))
     }
 
     /// The merge `m` made for a task, if any.
@@ -565,14 +571,13 @@ impl CleanupRun {
         match &row.state {
             CleanupRowState::Cleaned {
                 branch_kept,
-                worktree_gone,
                 workspace,
                 warning,
             } => {
                 if self.bulk.is_some() {
                     parts.push("done".into());
                 }
-                parts.push(if *worktree_gone {
+                parts.push(if workspace.is_some() {
                     "worktree already gone".into()
                 } else {
                     "cleaned".into()
@@ -580,10 +585,10 @@ impl CleanupRun {
                 parts.extend(
                     workspace
                         .iter()
-                        .flat_map(|closed| self.closed_parts(closed)),
+                        .flat_map(|closed| closed_parts(row.inspected.as_ref(), closed)),
                 );
                 match branch_kept {
-                    Some(_) if *worktree_gone => parts.push("branch kept".into()),
+                    Some(_) if workspace.is_some() => parts.push("branch kept".into()),
                     Some((short, _)) => parts.push(format!("branch kept ({short})")),
                     None => {}
                 }

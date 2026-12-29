@@ -2,11 +2,10 @@
 //! the card inspected. The painter, the keys and the mouse all read the same option list, so
 //! a line on the card is exactly what its key does.
 
-use super::model::{CleanupPrompt, CleanupRow};
+use super::model::{agents_noun, CleanupPrompt, CleanupRow};
 use super::selector::{CardChoice, CardOption, OptionCard, OptionSelector};
 use crate::agents::MergeMethod;
 use crate::dispatch::pr::{self, MergeRefusal, PrLookupError, PrState};
-use crate::domain::AgentHost;
 
 /// Past this many tasks an option line counts them instead of naming each one.
 const NAMED_TASKS: usize = 6;
@@ -388,18 +387,13 @@ struct Buckets {
 }
 
 impl CleanupPrompt {
-    /// What this card calls an agent's pane. A card holds records of the host it runs in
-    /// only. With one Rex agent in a pane that shares its tab, none is called a tab.
+    /// What this card calls an agent's pane.
     fn pane_noun(&self) -> PaneNoun {
         let rows = self.rows.iter().filter_map(|row| row.inspected.as_ref());
         let missing = self.bulk.iter().flat_map(|bulk| &bulk.missing);
-        let mut records = rows.chain(missing.map(|(_, _, record)| record)).peekable();
-        let in_rex = records
-            .peek()
-            .is_some_and(|record| record.host == AgentHost::Rex);
-        match in_rex && records.all(|record| AgentHost::noun_of(&record.session) != "pane") {
-            true => REX_PANE,
-            false => HERDR_PANE,
+        match agents_noun(rows.chain(missing.map(|(_, _, record)| record))) {
+            "tab" | "session" => REX_PANE,
+            _ => HERDR_PANE,
         }
     }
 
