@@ -36,6 +36,7 @@ tsk list
 | [`tsk approve`](#approve) | Sign what an agent on another machine may do |
 | [`tsk clean`](#clean) | Close a dispatched task's tab, and remove its worktree and merged branch |
 | [`tsk diff`](#diff) | Open a dispatched task's worktree in your diff tool |
+| [`tsk focus`](#focus) | Go to the Rex pane a task's agent runs in |
 | [`tsk archive`](#archive) / [`unarchive`](#unarchive) | Hide a task, or put it back |
 | [`tsk project`](#project) | Archive, unarchive, or title a project, or say which directory is one |
 | [`tsk serve`](#serve) | Serve the board to the devices you paired with it |
@@ -918,6 +919,24 @@ tsk diff <task> [--state-dir <dir>]
 tsk diff T12
 ```
 
+## focus
+
+Goes to the Rex pane a dispatched task's agent runs in, as [`y`](/docs/task-page/#go-to-the-agent) does on the board. Run it in a Rex pane.
+
+```text
+tsk focus <task> [--state-dir <dir>]
+```
+
+- Output is `went to T12's agent`. Nothing on the task changes.
+- When the agent is in another Rex session that the app did not show, the output says to switch to it, exit 0.
+- An agent that runs in Herdr refuses with `unsupported-host`, and a terminal outside Rex with `no-host`.
+
+**Refusals:** codes and exits in the [exit contract](#exit-contract).
+
+```sh
+tsk focus T12
+```
+
 ## archive
 
 Hides a task from the working views. It keeps its status and number, and `tsk list --archived` still shows it.
@@ -1422,6 +1441,7 @@ A refusal prints `tsk <command>: <code>: <message>` on stderr, such as `tsk stat
 | `dispatch` | `unknown-task`, `soft-deleted-task`, `done-task`, `archived-task`, `no-assignee`, `assignee-not-agent`, `unknown-agent`, `agent-config`, `already-dispatched`, `other-host`, `no-host`, `other-environment`, `ambiguous-environment`, `needs-git-project`, `unknown-base`, `no-default-base`, `host-failed`, `unsafe-state-dir`; on Windows `unsupported-platform`; for another machine the codes [below](#codes-about-other-machines) |
 | `clean` | `unknown-task`, `not-dispatched`, `already-cleaned`, `dirty-worktree`, `worktree-mismatch`, `other-host`, `host-failed`, `removal-timed-out`, `partly-removed`. Windows: `files-in-use`, `path-too-long`. With `--merge`: `gh-unavailable`, `no-pr`, `pr-not-open`, `pr-base-mismatch`, `merge-failed`, `merge-config` |
 | `diff` | `unknown-task`, `soft-deleted-task`, `not-dispatched`, `already-cleaned`, `other-machine`, `worktree-missing`, `no-base-commit`, `no-base`, `no-diff-command`, `diff-config`, `program-not-found`, `diff-failed` |
+| `focus` | `unknown-task`, `soft-deleted-task`, `not-dispatched`, `already-cleaned`, `other-machine`, `unsupported-host`, `no-host`, `agent-gone`, `host-failed` |
 | `archive`, `unarchive` | `unknown-task`, `soft-deleted-task` |
 | `project title` | `unknown-project`, `title-taken`, `invalid-title` |
 | `project link`, `project add` | [On this machine](#on-this-machine) |

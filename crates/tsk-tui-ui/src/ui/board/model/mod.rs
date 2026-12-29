@@ -73,8 +73,8 @@ pub use self::runs::{
     nothing_to_dispatch, BulkDispatchRun, CleanupCheck, CleanupCheckFor, CleanupRowState,
     CleanupRun, CleanupRunRow, ConvergedLine, Inspection, LandedInspections, MergedPr,
     PendingLaunch, ReplyRun, ReviewLaunchRun, SharedBulkDispatch, SharedCleanupRun, SharedDiff,
-    SharedReplies, SharedReviewLaunch, SharedWorkspaceCloses, SingleDispatch, WorkspaceCloseRun,
-    CLEANUP_BUSY, FINISHING_CLEANUP,
+    SharedFocus, SharedReplies, SharedReviewLaunch, SharedWorkspaceCloses, SingleDispatch,
+    WorkspaceCloseRun, CLEANUP_BUSY, FINISHING_CLEANUP,
 };
 pub(super) use self::state::{
     ActiveModal, ActiveSurface, FieldState, InlineInput, PageFocus, PickerReturn,
@@ -333,6 +333,7 @@ pub struct BoardModel {
     /// project preview.
     pub(super) review_launch: SharedReviewLaunch,
     pub(super) diff: SharedDiff,
+    pub(super) focus: SharedFocus,
     /// A `ctrl+d` waiting on its cleanup card's inspections, which run off the event loop.
     pub(super) cleanup_check: Option<CleanupCheck>,
     /// Inspections that landed, for the `ctrl+d` they ran for to open its card from, once.
@@ -452,6 +453,7 @@ impl BoardModel {
             workspace_closes: SharedWorkspaceCloses::default(),
             review_launch: SharedReviewLaunch::default(),
             diff: SharedDiff::default(),
+            focus: SharedFocus::default(),
             cleanup_check: None,
             landed_inspections: None,
             right_seat: None,

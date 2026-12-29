@@ -330,6 +330,7 @@ fn verb_help_needs_no_home() {
         "dispatch",
         "clean",
         "diff",
+        "focus",
         "edit",
         "trash",
         "backup",

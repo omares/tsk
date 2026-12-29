@@ -637,7 +637,7 @@ fn projects_search_owns_bound_keys_paste_and_mouse_focus() {
     );
     assert_eq!(
         board_keyboard_intent(&model, BoardInputMode::Normal, key(KeyCode::Char('y'))),
-        None
+        Some(BoardIntent::FocusAgent)
     );
     assert_eq!(
         board_keyboard_intent(&model, BoardInputMode::Normal, key(KeyCode::Char('w'))),

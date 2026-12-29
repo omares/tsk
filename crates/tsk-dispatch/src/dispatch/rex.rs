@@ -36,8 +36,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{
-    CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PromptError, Reuse, ReviewPane,
-    ReviewPaneState, RootPaneError,
+    CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PaneFocus, PromptError, Reuse,
+    ReviewPane, ReviewPaneState, RootPaneError,
 };
 
 /// Rex's exit status for a target that does not exist (`session target … not found`).
@@ -375,6 +375,31 @@ pub fn close_block(program: &Path, pane: &str) -> Result<(), String> {
     }
     let request = json!({"session_id": session, "block_id": block}).to_string();
     rex_json(rex(program, &["api", "call", "block.close", &request])?).map(drop)
+}
+
+/// Focus `pane` (`<session>/<block>`), which makes its tab the active one of its session. When
+/// that is not the session tsk runs in, the Rex app is asked to show it. The app may refuse
+/// (Remote Control is off by default), or there may be several: the pane has the focus anyway.
+pub fn focus_block(program: &Path, here: &RexHere, pane: &str) -> Result<PaneFocus, String> {
+    let (session, block) = split_pane(pane)?;
+    if !is_full_session_id(session) {
+        return Err(format!("{session} is not a Rex session"));
+    }
+    let request = json!({"session_id": session, "block_id": block}).to_string();
+    rex_json(rex(
+        program,
+        &["api", "call", "session.focus_block", &request],
+    )?)?;
+    if here_session(program, here).is_ok_and(|here| here == session) {
+        return Ok(PaneFocus::Shown);
+    }
+    let target = format!("session_id={session}");
+    let shown = rex(program, &["do", "session.select", &target])
+        .is_ok_and(|output| output.status.success());
+    Ok(match shown {
+        true => PaneFocus::Shown,
+        false => PaneFocus::OtherSession,
+    })
 }
 
 /// Look up a reviewer block labelled exactly `label` in the recorded workspace `workspace_id`,

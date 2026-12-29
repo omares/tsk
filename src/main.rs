@@ -42,6 +42,7 @@ fn main() -> ExitCode {
         | Surface::Dispatch
         | Surface::Clean
         | Surface::Diff
+        | Surface::Focus
         | Surface::Edit
         | Surface::Trash
         | Surface::Backup
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
         | Surface::Dispatch
         | Surface::Clean
         | Surface::Diff
+        | Surface::Focus
         | Surface::Edit
         | Surface::Trash
         | Surface::Backup

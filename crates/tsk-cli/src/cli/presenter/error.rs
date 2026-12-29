@@ -2,8 +2,8 @@
 
 use super::help::{
     ADD_USAGE, ARTIFACTS_USAGE, BACKUP_USAGE, CAPTURE_USAGE, CHECKS_USAGE, CLEAN_USAGE, DIFF_USAGE,
-    DISPATCH_USAGE, EDIT_USAGE, GUIDE_USAGE, LIST_USAGE, PROJECT_USAGE, REPLY_USAGE, RESTORE_USAGE,
-    STATUS_USAGE, STEPS_USAGE, TRASH_USAGE, WATCH_USAGE,
+    DISPATCH_USAGE, EDIT_USAGE, FOCUS_USAGE, GUIDE_USAGE, LIST_USAGE, PROJECT_USAGE, REPLY_USAGE,
+    RESTORE_USAGE, STATUS_USAGE, STEPS_USAGE, TRASH_USAGE, WATCH_USAGE,
 };
 use super::list_human::wrap_list_document;
 use crate::cli::add::AddError;
@@ -18,7 +18,7 @@ use crate::cli::status::StatusError;
 use crate::cli::steps::StepsError;
 use crate::cli::trash::TrashCliError;
 use crate::cli::CliOutput;
-use crate::dispatch::{CleanupError, DiffError, DispatchError};
+use crate::dispatch::{CleanupError, DiffError, DispatchError, FocusError};
 use crate::domain::ArtifactError;
 use crate::text::terminal_text;
 
@@ -181,6 +181,20 @@ pub fn diff_usage(reason: &str) -> CliOutput {
 pub fn diff_rejected(error: DiffError, task: TaskAddress) -> CliOutput {
     let store = matches!(error, DiffError::Store(_));
     verb_rejected("diff", error.code(), store, &error.message(&task.display()))
+}
+
+pub fn focus_usage(reason: &str) -> CliOutput {
+    usage_error("focus", reason, FOCUS_USAGE)
+}
+
+pub fn focus_rejected(error: FocusError, task: TaskAddress) -> CliOutput {
+    let store = matches!(error, FocusError::Store(_));
+    verb_rejected(
+        "focus",
+        error.code(),
+        store,
+        &error.message(&task.display()),
+    )
 }
 
 /// A dispatch or cleanup refusal: exit 3 when the store failed, 1 otherwise.

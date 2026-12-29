@@ -56,6 +56,7 @@ fn normal_mode_keymap_equals_the_readme_and_queue_board_v1_set() {
         (KeyCode::Char('+'), BoardIntent::OpenCapture, false),
         (KeyCode::Char('d'), BoardIntent::ToggleDoneDrawer, false),
         (KeyCode::Char('i'), BoardIntent::OpenDiff, false),
+        (KeyCode::Char('y'), BoardIntent::FocusAgent, false),
         (KeyCode::Char('g'), BoardIntent::OpenGroupPicker, false),
         (KeyCode::Char('s'), BoardIntent::OpenSortPicker, false),
         (KeyCode::Char('f'), BoardIntent::FoldGroup, false),

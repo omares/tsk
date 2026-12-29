@@ -9,7 +9,9 @@ mod diff;
 mod elsewhere;
 mod error;
 pub mod exec;
+mod focus;
 mod host;
+mod job;
 mod launch;
 mod launcher;
 mod naming;
@@ -62,7 +64,11 @@ pub use error::{
     NEEDS_GIT_PROJECT, NO_ASSIGNEE, NO_HOST, UNSUPPORTED_PLATFORM,
 };
 pub use exec::{EnvironmentExecutor, ExecServer, ExecutionRouter, LocalExecutor, RemoteExecutor};
+pub use focus::{
+    focus_agent_with_host, FocusError, FocusJob, FocusRequest, PaneFocus, FOCUS_ELSEWHERE,
+};
 pub use host::HostKind;
+pub use job::Job;
 pub use launch::{
     commit_launch, launch_bulk_job, launch_with_host, run_with_host, run_with_host_base,
     undo_launch, unrecorded, unrecorded_save, LaunchUndo, Launched, LeftBehind,

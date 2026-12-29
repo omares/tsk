@@ -17,6 +17,8 @@ use super::super::{
         CleanupPlanRow, MergeCheck, MergeVerdict, WorkspaceCleanup,
     },
     diff::{open_diff_with_host, DiffError, DiffJob, DiffRequest},
+    focus::{focus_agent_with_host, FocusError, FocusJob, FocusRequest},
+    job::Job,
     launch::launch_bulk_job,
     pr,
     reply::{run_reply_job, ReplyJob},
@@ -237,54 +239,54 @@ impl SystemDispatchHost {
         batch
     }
 
-    pub(super) fn begin_diff_impl(&mut self, request: DiffRequest) -> DiffJob {
-        let job = DiffJob::default();
+    /// Run `work` on a thread of its own and wake the board with `event` once it landed. A panic
+    /// lands as `panicked`: the board would wait for the job forever.
+    fn run_job<T: Send + 'static>(
+        &self,
+        event: WorkerEvent,
+        panicked: T,
+        work: impl FnOnce(&mut Self) -> T + Send + 'static,
+    ) -> Job<T> {
+        let job = Job::default();
         let finishing = job.clone();
         let mut host = self.clone();
         std::thread::spawn(move || {
-            // A panic still settles, or no other diff could open.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                open_diff_with_host(&request, &mut host)
-            }))
-            .unwrap_or_else(|_| {
-                Err(DiffError::Host(
-                    "opening the diff failed unexpectedly".into(),
-                ))
-            });
-            finishing.finish(result);
-            host.waker.wake(WorkerEvent::Diff);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut host)));
+            finishing.finish(result.unwrap_or(panicked));
+            host.waker.wake(event);
         });
         job
+    }
+
+    pub(super) fn begin_diff_impl(&mut self, request: DiffRequest) -> DiffJob {
+        let panicked = DiffError::Host("opening the diff failed unexpectedly".into());
+        self.run_job(WorkerEvent::Diff, Err(panicked), move |host| {
+            open_diff_with_host(&request, host)
+        })
+    }
+
+    pub(super) fn begin_focus_impl(&mut self, request: FocusRequest) -> FocusJob {
+        let panicked = FocusError::Host("going to the agent failed unexpectedly".into());
+        self.run_job(WorkerEvent::Focus, Err(panicked), move |host| {
+            focus_agent_with_host(&request, host)
+        })
     }
 
     pub(super) fn begin_review_launch_impl(
         &mut self,
         request: ReviewLaunchRequest,
     ) -> ReviewLaunchJob {
-        let job = ReviewLaunchJob::default();
-        let finishing = job.clone();
-        let mut host = self.clone();
-        std::thread::spawn(move || {
-            // A panicking launch still settles, or quit would wait on it forever.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let project_archived = super::super::review::request_project_archived(&request);
-                launch_reviewer_with_host(
-                    &request.task,
-                    &request.profiles,
-                    request.project.as_deref(),
-                    project_archived,
-                    request.host_kind,
-                    &mut host,
-                )
-            }))
-            .unwrap_or_else(|_| {
-                Err(ReviewLaunchError::Host(
-                    "reviewer launch failed unexpectedly".into(),
-                ))
-            });
-            finishing.finish(result);
-            host.waker.wake(WorkerEvent::ReviewLaunch);
-        });
-        job
+        let panicked = ReviewLaunchError::Host("reviewer launch failed unexpectedly".into());
+        self.run_job(WorkerEvent::ReviewLaunch, Err(panicked), move |host| {
+            let project_archived = super::super::review::request_project_archived(&request);
+            launch_reviewer_with_host(
+                &request.task,
+                &request.profiles,
+                request.project.as_deref(),
+                project_archived,
+                request.host_kind,
+                host,
+            )
+        })
     }
 }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::super::{
+    focus::PaneFocus,
     host::{self, worktree_path},
     review::ReviewPane,
     rex, CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PaneAnchor, PromptError,
@@ -384,6 +385,13 @@ impl SystemDispatchHost {
         // The label only names the pane for the person: the diff opens without one too.
         let _ = herdr_label_pane_with(&self.herdr, &pane, label, HERDR_LABEL_TIMEOUT);
         Ok(pane)
+    }
+
+    pub(super) fn focus_pane_impl(&mut self, pane_id: &str) -> Result<PaneFocus, String> {
+        if self.rex() {
+            return rex::focus_block(&self.rex, &self.rex_here, pane_id);
+        }
+        Err("tsk focuses panes in Rex only".into())
     }
 
     pub(super) fn close_review_pane_impl(&mut self, pane_id: &str) -> Result<(), String> {

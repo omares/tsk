@@ -2,7 +2,7 @@
 
 use super::help::{
     exit_line, group, help, lines, HelpDoc, ARTIFACTS_USAGE, CHECKS_USAGE, CLEAN_USAGE, DIFF_USAGE,
-    DISPATCH_USAGE, EDIT_USAGE, REPLY_USAGE, STATUS_USAGE, STEPS_USAGE,
+    DISPATCH_USAGE, EDIT_USAGE, FOCUS_USAGE, REPLY_USAGE, STATUS_USAGE, STEPS_USAGE,
 };
 use crate::cli::CliOutput;
 
@@ -294,6 +294,31 @@ pub fn diff_help() -> CliOutput {
                 Some("refused, or the tool failed"),
                 true,
             )
+        ),
+    })
+}
+
+pub fn focus_help() -> CliOutput {
+    help(HelpDoc {
+        usage: lines(FOCUS_USAGE),
+        purpose:
+            "Go to the Rex pane a dispatched task's agent runs in. Nothing on the task changes."
+                .into(),
+        groups: vec![
+            group("Arguments", &[("<task>", "a task number, L- name or UUID")]),
+            group(
+                "Options",
+                &[("--state-dir <dir>", "use another board store")],
+            ),
+        ],
+        examples: vec!["tsk focus T12".into()],
+        refusals: vec![
+            "unknown-task, soft-deleted-task, not-dispatched, already-cleaned".into(),
+            "other-machine, unsupported-host, no-host, agent-gone, host-failed".into(),
+        ],
+        exit: format!(
+            "{} (code store-error)",
+            exit_line("the agent's pane has the focus", Some("refused"), true)
         ),
     })
 }

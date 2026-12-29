@@ -132,7 +132,7 @@ impl BoardModel {
                     BoardIntent::ChainAfter,
                 ));
             }
-            // Only while the task has a worktree to look at.
+            // Only while the task has a worktree to look at, and an agent that may run in it.
             if self
                 .selected_id()
                 .and_then(|id| self.snapshot.task(id))
@@ -140,6 +140,7 @@ impl BoardModel {
                 .is_some_and(|dispatch| !dispatch.cleaned)
             {
                 commands.push(command("review diff", BoardIntent::OpenDiff));
+                commands.push(command("go to agent", BoardIntent::FocusAgent));
             }
             // Starting dispatches an assigned task (`set status: started`, `ctrl+s`); dispatch
             // again is the explicit, cursor-only relaunch. A person is never dispatched.

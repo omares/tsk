@@ -47,6 +47,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `--fields` on `tsk list` and `tsk watch` picks one key inside an object, such as `block.why` or `review.done` ([short output](https://gettsk.sh/docs/cli/#short-output)).
 - A command in a terminal says once when an installed agent skill is older than your `tsk`, and how to update it ([agent skill](https://gettsk.sh/docs/install/#agent-skill)).
 - `i` on a dispatched task, or `tsk diff T12`, opens its worktree in the diff tool you set as `[diff] command`, and can name the task's agent to it ([diff](https://gettsk.sh/docs/task-page/#review-the-diff)).
+- In Rex, `y` on a dispatched task, or `tsk focus T12`, goes to the pane its agent runs in ([go to the agent](https://gettsk.sh/docs/task-page/#go-to-the-agent)).
 - A list completes projects, threads, assignees, branches, and tasks as you type a token on the quick-add line ([name list](https://gettsk.sh/docs/capture/#name-list)).
 - `@claude`, `#auth`, `+atlas`, `=main`, and `>T202` are short forms of the quick-add tokens, for names the board knows.
 

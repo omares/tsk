@@ -281,6 +281,7 @@ fn map_task_page(key: KeyEvent) -> Option<BoardIntent> {
         KeyCode::Char('g') if !extra => Some(BoardIntent::ToggleTrail),
         KeyCode::Char('o') if !extra => Some(BoardIntent::OpenArtifact),
         KeyCode::Char('i') if !extra => Some(BoardIntent::OpenDiff),
+        KeyCode::Char('y') if !extra => Some(BoardIntent::FocusAgent),
         KeyCode::Char(digit @ '1'..='9') if !extra => {
             Some(BoardIntent::PickOption(digit as usize - '1' as usize))
         }
