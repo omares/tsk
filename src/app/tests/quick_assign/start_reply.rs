@@ -1205,16 +1205,15 @@ fn a_dispatch_record_changed_before_retry_sends_nothing_to_the_old_pane() {
 }
 
 #[test]
-fn ctrl_g_no_longer_dispatches() {
+fn ctrl_g_on_an_assigned_task_never_dispatches() {
     let temp = Temp::new("no-ctrl-g", &["builder"]);
-    let (_, model, _) = board(&temp, &["assigned"]);
-    assert_eq!(
-        map_key(
-            model.input_mode(),
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)
-        ),
-        None
-    );
+    let (mut domain, mut model, ids) = assigned_board(&temp, &["assigned"]);
+    select(&mut domain, &mut model, ids[0]);
+    let mut host = fake_host(&temp);
+    let intent = key(&model, KeyCode::Char('g'), KeyModifiers::CONTROL);
+    assert_eq!(intent, BoardIntent::FocusAgent);
+    handle(&temp, &mut domain, &mut model, intent, &mut host);
+    assert_eq!(host.launched, 0);
 }
 
 #[test]

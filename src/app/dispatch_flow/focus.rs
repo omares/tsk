@@ -1,4 +1,4 @@
-//! `y` on a task: go to the pane its agent runs in.
+//! `ctrl+g` on a task: go to the pane its agent runs in.
 
 use crate::dispatch::{DispatchHost, FocusRequest, HostKind};
 use crate::domain::DomainState;

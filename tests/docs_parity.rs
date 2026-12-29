@@ -578,6 +578,8 @@ fn expected_intent(action: &str) -> Option<BoardIntent> {
         BoardIntent::File
     } else if action.starts_with("quit") {
         BoardIntent::Quit
+    } else if action.starts_with("[go to the agent]") {
+        BoardIntent::FocusAgent
     } else {
         return None;
     })

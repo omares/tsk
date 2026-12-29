@@ -921,7 +921,7 @@ tsk diff T12
 
 ## focus
 
-Goes to the Rex pane a dispatched task's agent runs in, as [`y`](/docs/task-page/#go-to-the-agent) does on the board. Run it in a Rex pane.
+Goes to the Rex pane a dispatched task's agent runs in, as [`ctrl+g`](/docs/task-page/#go-to-the-agent) does on the board. Run it in a Rex pane.
 
 ```text
 tsk focus <task> [--state-dir <dir>]

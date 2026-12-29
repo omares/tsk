@@ -185,7 +185,7 @@ On the board:
 - A reply or a send-back is saved, and the status row says its agent is not told. Send it from Home.
 - `ctrl+d` marks a task done without the cleanup card.
 - A file artifact opens only on the machine it is on.
-- `i` opens no diff, and `y` goes to no agent. Use them on Home.
+- `i` opens no diff, and `ctrl+g` goes to no agent. Use them on Home.
 - A [base branch](/docs/dispatch/#base-branch) you type is checked by the [runner](/docs/dispatch/#on-another-machine) of the task's machine. When none is connected, it is checked at the launch.
 
 An open board stays with the Home it was opened on. After `tsk join --replace`, open it again.

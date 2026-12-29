@@ -13,7 +13,7 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
 - **Review diff:** `i` or `tsk diff T12` opens a task's changes in your own diff tool ([#391](https://github.com/smarzban/tsk/pull/391)).
 - **Quick-add completion:** complete projects, threads, assignees, branches, and tasks while you type, with short signs such as `@claude` and `#auth` ([#392](https://github.com/smarzban/tsk/pull/392)).
 - **Worktree or branch:** an agent works in a worktree, or on a branch in your project folder with `!branch` in the task's notes. `checkout = "branch"` makes that the default, for all projects, one project, or one agent profile, and `!worktree` then asks for a worktree. Only in this fork.
-- **Go to the agent:** in Rex, `y` or `tsk focus T12` goes to the pane a task's agent runs in. Only in this fork.
+- **Go to the agent:** in Rex, `ctrl+g` or `tsk focus T12` goes to the pane a task's agent runs in. Only in this fork.
 - **Pull request setting:** agents are asked for a pull request only when the repository has a remote, or never with `pull_request = "off"` ([#393](https://github.com/smarzban/tsk/pull/393)).
 
 The install commands below install upstream tsk, without these features. For this fork, run `cargo build --release` in a checkout.

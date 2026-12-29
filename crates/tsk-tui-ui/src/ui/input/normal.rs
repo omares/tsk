@@ -274,6 +274,7 @@ fn map_task_page(key: KeyEvent) -> Option<BoardIntent> {
         KeyCode::Char('x') | KeyCode::Delete if verb => Some(BoardIntent::SoftDelete),
         KeyCode::Char('u') if verb => Some(BoardIntent::Undo),
         KeyCode::Char('f') if verb => Some(BoardIntent::File),
+        KeyCode::Char('g') if verb => Some(BoardIntent::FocusAgent),
         KeyCode::Char('e') if verb => Some(BoardIntent::BeginEditTitle),
         KeyCode::Char('?') if !extra => Some(BoardIntent::OpenHelp),
         KeyCode::Char('@') if !extra => Some(BoardIntent::OpenAssigneePicker),
@@ -281,7 +282,6 @@ fn map_task_page(key: KeyEvent) -> Option<BoardIntent> {
         KeyCode::Char('g') if !extra => Some(BoardIntent::ToggleTrail),
         KeyCode::Char('o') if !extra => Some(BoardIntent::OpenArtifact),
         KeyCode::Char('i') if !extra => Some(BoardIntent::OpenDiff),
-        KeyCode::Char('y') if !extra => Some(BoardIntent::FocusAgent),
         KeyCode::Char(digit @ '1'..='9') if !extra => {
             Some(BoardIntent::PickOption(digit as usize - '1' as usize))
         }

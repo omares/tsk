@@ -10,7 +10,7 @@ fn record_in(host: AgentHost) -> Dispatch {
     }
 }
 
-/// `code` on the board or the page, in Rex.
+/// `code` on the board or the page, in Rex, with ctrl for a letter.
 fn press(
     temp: &Temp,
     domain: &mut DomainState,
@@ -18,26 +18,30 @@ fn press(
     host: &mut FakeHost,
     code: KeyCode,
 ) -> BoardIntent {
-    let intent = key(model, code, KeyModifiers::NONE);
+    let modifiers = match code {
+        KeyCode::Char(_) => KeyModifiers::CONTROL,
+        _ => KeyModifiers::NONE,
+    };
+    let intent = key(model, code, modifiers);
     handle_on(HostKind::Rex, temp, domain, model, intent.clone(), host);
     intent
 }
 
 #[test]
-fn y_goes_to_the_agent_from_the_board_and_the_page_and_saves_nothing() {
+fn ctrl_g_goes_to_the_agent_from_the_board_and_the_page_and_saves_nothing() {
     let (temp, mut domain, mut model) = dispatched_board("focus");
     let mut host = fake_host(&temp);
     host.agent = Some(true);
     let before = std::fs::read(temp.dir.join("tsk.json")).expect("store");
 
-    let y = KeyCode::Char('y');
-    let intent = press(&temp, &mut domain, &mut model, &mut host, y);
+    let go = KeyCode::Char('g');
+    let intent = press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(intent, BoardIntent::FocusAgent);
     assert!(!board_intent_may_persist(&model, &intent));
     assert_eq!(model.message(), Some("went to T1's agent"));
     press(&temp, &mut domain, &mut model, &mut host, KeyCode::Enter);
     assert_eq!(model.input_mode(), BoardInputMode::TaskPage);
-    press(&temp, &mut domain, &mut model, &mut host, y);
+    press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(model.input_mode(), BoardInputMode::TaskPage);
 
     assert_eq!(host.focused, ["session:s/window:w:p1"; 2]);
@@ -51,8 +55,8 @@ fn an_agent_that_cannot_be_gone_to_says_why_on_the_status_row() {
     let (mut domain, mut model, ids) = board(&temp, &["look at me"]);
     select(&mut domain, &mut model, ids[0]);
     let mut host = fake_host(&temp);
-    let y = KeyCode::Char('y');
-    press(&temp, &mut domain, &mut model, &mut host, y);
+    let go = KeyCode::Char('g');
+    press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(
         model.message(),
         Some("T1 has no dispatch, so no agent to go to")
@@ -66,7 +70,7 @@ fn an_agent_that_cannot_be_gone_to_says_why_on_the_status_row() {
             .expect("record");
         model.sync_from_domain(&domain);
         host.workspace_gone = gone;
-        press(&temp, &mut domain, &mut model, &mut host, y);
+        press(&temp, &mut domain, &mut model, &mut host, go);
         let message = model.message().unwrap_or_default();
         assert!(message.contains(expected), "{message}");
     }
@@ -125,10 +129,10 @@ fn an_agent_on_its_way_to_the_front_holds_off_another_and_lands_on_a_wake() {
     host.agent = Some(true);
     host.names.insert(pane.into(), "t1-builder".into());
     host.held_focus = Some(Vec::new());
-    let y = KeyCode::Char('y');
-    press(&temp, &mut domain, &mut model, &mut host, y);
+    let go = KeyCode::Char('g');
+    press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(model.message(), Some("going to T1's agent…"));
-    press(&temp, &mut domain, &mut model, &mut host, y);
+    press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(model.message(), Some("already on the way to an agent"));
 
     let held = host.held_focus.take().expect("held");
@@ -147,34 +151,6 @@ fn an_agent_on_its_way_to_the_front_holds_off_another_and_lands_on_a_wake() {
     )
     .expect("background step");
     assert_eq!(model.message(), Some("went to T1's agent"));
-    press(&temp, &mut domain, &mut model, &mut host, y);
+    press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(host.focused, [pane; 2]);
-}
-
-#[test]
-fn a_double_tap_of_a_cards_y_stays_on_the_board() {
-    let (temp, mut domain, mut model) = dispatched_board("focus-double");
-    let mut host = fake_host(&temp);
-    host.agent = Some(true);
-    for answer in [
-        BoardIntent::ConfirmDispatch,
-        BoardIntent::ConfirmCleanup,
-        BoardIntent::LaunchUnarchive,
-    ] {
-        handle_on(
-            HostKind::Rex,
-            &temp,
-            &mut domain,
-            &mut model,
-            answer,
-            &mut host,
-        );
-        let before = host.focused.len();
-        let y = KeyCode::Char('y');
-        press(&temp, &mut domain, &mut model, &mut host, y);
-        assert_eq!(host.focused.len(), before);
-        model.note_card_answered(std::time::Instant::now() - crate::ui::board::CARD_ENTER_GUARD);
-        press(&temp, &mut domain, &mut model, &mut host, y);
-        assert_eq!(host.focused.len(), before + 1);
-    }
 }

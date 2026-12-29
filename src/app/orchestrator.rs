@@ -185,44 +185,6 @@ pub(in crate::app) fn handle_board_intent_with_host(
     host: &mut impl DispatchHost,
     name_agent: &mut dyn FnMut(dispatch::AgentNaming),
 ) -> io::Result<bool> {
-    // A double tap of a card's `y` stays on the board.
-    if intent == BoardIntent::FocusAgent && model.echoes_card_answer(Instant::now()) {
-        return Ok(false);
-    }
-    let answers_card = matches!(
-        intent,
-        BoardIntent::ConfirmDispatch | BoardIntent::ConfirmCleanup | BoardIntent::LaunchUnarchive
-    );
-    let quit = run_board_intent(
-        store,
-        domain,
-        model,
-        intent,
-        save_recovery,
-        quick_capture,
-        host_kind,
-        host,
-        name_agent,
-    );
-    // Counted from here: the second tap waited while the first one's work was done.
-    if answers_card {
-        model.note_card_answered(Instant::now());
-    }
-    quit
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_board_intent(
-    store: &dyn BoardBackend,
-    domain: &mut DomainState,
-    model: &mut BoardModel,
-    intent: BoardIntent,
-    save_recovery: &mut SaveRecovery<DomainState>,
-    quick_capture: bool,
-    host_kind: HostKind,
-    host: &mut impl DispatchHost,
-    name_agent: &mut dyn FnMut(dispatch::AgentNaming),
-) -> io::Result<bool> {
     let Some(intent) = resolve_board_command(model, intent) else {
         return Ok(false);
     };

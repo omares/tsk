@@ -253,13 +253,13 @@ pub(super) const NORMAL_KEYMAP: &[NormalKeyEntry] = &[
         help_label: "open the task's diff",
         modifier: NormalModifier::Bare,
     },
-    // `y` goes to the task's agent. It changes nothing on the task, so it is bare.
+    // Takes Ctrl though it changes nothing: bare `g` groups the board and folds the page's trail.
     NormalKeyEntry {
-        code: KeyCode::Char('y'),
+        code: KeyCode::Char('g'),
         intent: BoardIntent::FocusAgent,
-        help_chord: "y",
+        help_chord: "ctrl+g",
         help_label: "go to the task's agent",
-        modifier: NormalModifier::Bare,
+        modifier: NormalModifier::Ctrl,
     },
     // Bare `g` / `s` open the group and sort pickers; bare `f` / `F` fold. Like `d`, the
     // bare letters are navigation beside their Ctrl verbs (`ctrl+s` start, `ctrl+f` archive).

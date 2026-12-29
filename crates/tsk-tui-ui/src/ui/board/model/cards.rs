@@ -10,7 +10,7 @@ use crate::ui::input::BoardIntent;
 
 use super::super::cleanup_card::CleanupChoice;
 use super::super::dispatch_card::DispatchChoice;
-use super::super::selector::{CardCursor, OptionCard, OptionSelector, CARD_ENTER_GUARD};
+use super::super::selector::{CardCursor, OptionCard, OptionSelector};
 use super::super::sync_card::{SyncChoice, SyncPrompt, SyncTrouble};
 use super::*;
 
@@ -819,17 +819,6 @@ impl BoardModel {
             Some(ActiveModal::Sync(prompt)) if selector => prompt.resolve(intent, None, now),
             _ => None,
         }
-    }
-
-    /// A card was answered with `y`, and what that did was done at `now`.
-    pub fn note_card_answered(&mut self, now: Instant) {
-        self.card_answered = Some(now);
-    }
-
-    /// Whether a `y` at `now` is the second half of a double tap on a card that has closed.
-    pub fn echoes_card_answer(&self, now: Instant) -> bool {
-        self.card_answered
-            .is_some_and(|at| now.duration_since(at) < CARD_ENTER_GUARD)
     }
 
     /// Whether the open card's `Enter` would run something now (past the guard, an option).
