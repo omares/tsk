@@ -129,21 +129,32 @@ fn nested_fields_are_the_keys_each_object_prints() {
     }
 }
 
+fn preview_of_t12() -> crate::dispatch::PromptPreview {
+    crate::dispatch::PromptPreview {
+        in_place: false,
+        number: 12,
+        assignee: "claude".into(),
+        argv: vec!["claude".into(), "prompt text".into()],
+        env_names: vec!["TSK_AGENT".into()],
+        worktree: None,
+        worktree_source: crate::dispatch::WorktreeSource::Default,
+        predicted: false,
+        cleaned: false,
+        desk: false,
+    }
+}
+
 #[test]
 fn prompt_preview_prints_worktree_line_and_source_note() {
     use crate::dispatch::WorktreeSource;
     let preview = |worktree: Option<&str>, worktree_source, predicted, cleaned, desk| {
         prompt_preview(crate::dispatch::PromptPreview {
-            in_place: false,
-            number: 12,
-            assignee: "claude".into(),
-            argv: vec!["claude".into(), "prompt text".into()],
-            env_names: vec!["TSK_AGENT".into()],
             worktree: worktree.map(str::to_string),
             worktree_source,
             predicted,
             cleaned,
             desk,
+            ..preview_of_t12()
         })
         .stdout
     };
@@ -200,6 +211,23 @@ fn prompt_preview_prints_worktree_line_and_source_note() {
     let desk = preview(None, WorktreeSource::Default, false, false, true);
     assert!(!desk.contains("worktree:"), "{desk}");
     assert!(desk.contains("desk task:"), "{desk}");
+}
+
+#[test]
+fn prompt_preview_offers_a_worktree_only_before_the_place_is_made() {
+    let preview = |predicted| {
+        prompt_preview(crate::dispatch::PromptPreview {
+            in_place: true,
+            worktree: Some("/code/app".into()),
+            predicted,
+            ..preview_of_t12()
+        })
+        .stdout
+    };
+    let first = preview(true);
+    assert!(first.contains("a line !worktree in the notes"), "{first}");
+    let live = preview(false);
+    assert!(live.contains("worktree: /code/app\nprompt:\n"), "{live}");
 }
 
 /// A reply or feedback entry that went out on its own carries `sent: true`, like

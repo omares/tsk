@@ -238,7 +238,7 @@ pub fn dispatch_help() -> CliOutput {
                     ),
                     (
                         "checkout",
-                        "in [dispatch], [project.\"<path>\"], or [agent.<name>]; more specific wins. worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. A line !worktree or !branch in the notes decides for one task",
+                        "worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. The first one set decides: a line !worktree or !branch in the notes, [agent.<name>], [project.\"<path>\"], [dispatch]",
                     ),
                     (
                         "pull_request",

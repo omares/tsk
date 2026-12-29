@@ -288,7 +288,7 @@ The first one set decides:
 4. `checkout` in `[dispatch]`.
 5. A worktree.
 
-A changed setting counts for new dispatches, not for a [relaunch](/docs/dispatch/#relaunch). What each means for launches and cleanup: [worktree or branch](/docs/dispatch/#worktree-or-branch).
+A changed setting counts for new dispatches. A dispatched task keeps its place until a cleanup: [relaunch](/docs/dispatch/#relaunch). What each means for launches and cleanup: [worktree or branch](/docs/dispatch/#worktree-or-branch).
 
 ### Merge method
 

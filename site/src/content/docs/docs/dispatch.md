@@ -382,7 +382,7 @@ worktree  ~/.tsk/worktrees/app/tsk-t12-fix-login-timeout
 
 A relaunch keeps the recorded base and names, even if the task's base changed since. In Herdr, it opens a new workspace on the kept worktree when the old one is closed. After a cleanup, it recreates the worktree from the kept branch, or from the original starting commit when the branch was deleted.
 
-A relaunch keeps the [place](#worktree-or-branch) the task was dispatched to, whatever `checkout` says by then. To move a task, clean it up, put `!worktree` or `!branch` in its notes, then relaunch.
+Until a cleanup, a relaunch keeps the [place](#worktree-or-branch) the task was dispatched to. After one, the task's notes and the [`checkout`](/docs/storage/#checkout) setting decide again.
 
 In Rex, a relaunch picks where the agent runs from what is left in its tab. Panes in your other tabs never count:
 
