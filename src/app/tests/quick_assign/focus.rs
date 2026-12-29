@@ -154,3 +154,12 @@ fn an_agent_on_its_way_to_the_front_holds_off_another_and_lands_on_a_wake() {
     press(&temp, &mut domain, &mut model, &mut host, go);
     assert_eq!(host.focused, [pane; 2]);
 }
+
+#[test]
+fn help_names_the_key_once() {
+    let lines = crate::ui::input::help_card_lines_for_query("agent").join("\n");
+    assert!(lines.contains("go to the task's agent"), "{lines}");
+    assert!(lines.contains("ctrl+g"), "{lines}");
+    let all = crate::ui::input::help_card_lines_for_query("").join("\n");
+    assert!(!all.contains("ctrl+ctrl+"), "{all}");
+}

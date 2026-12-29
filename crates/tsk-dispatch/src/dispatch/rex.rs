@@ -417,13 +417,14 @@ fn select_session(program: &Path, here: &str, session: &str, block: &str) -> boo
     rex(program, &args).is_ok_and(|output| output.status.success())
 }
 
-/// The one connected Rex app that holds `session`. Rex refuses an action without a client as soon
+/// The one Rex app that holds `session` and has not lost its connection: Rex asks to take a
+/// missing or unknown state as connected. It refuses an action without a client as soon
 /// as it lists several, a stale one included.
 fn app_client(program: &Path, session: &str) -> Option<String> {
     let listed = rex_json(rex(program, &["client", "ls", "--json"]).ok()?).ok()?;
     let mut apps = listed.get("clients")?.as_array()?.iter().filter(|client| {
         client.pointer("/info/kind").and_then(Value::as_str) == Some("app")
-            && client.get("connection_state").and_then(Value::as_str) == Some("connected")
+            && client.get("connection_state").and_then(Value::as_str) != Some("lost")
             && client
                 .get("session_ids")
                 .and_then(Value::as_array)

@@ -168,20 +168,27 @@ fn an_agent_in_another_session_is_shown_by_the_app_or_said_to_be_there() {
     let mut host = temp.host("session:board");
     let mut go = || focus_agent_with_host(&request(), &mut host).expect("focused");
     let other = r#"{"client_id":"client:other","info":{"kind":"app"},"connection_state":"connected","session_ids":["session:x"]}"#;
-    let stale = r#"{"client_id":"client:stale","info":{"kind":"app"},"connection_state":"disconnected","session_ids":["session:board"]}"#;
+    let stale = r#"{"client_id":"client:stale","info":{"kind":"app"},"connection_state":"lost","session_ids":["session:board"]}"#;
     let cli = r#"{"client_id":"client:cli","info":{"kind":"cli"},"connection_state":"connected","session_ids":["session:board"]}"#;
     let app = r#"{"client_id":"client:app","info":{"kind":"app"},"connection_state":"connected","session_ids":["session:board"]}"#;
     temp.clients(&[other, stale, cli, app]);
     assert_eq!(go(), PaneFocus::Shown);
     let asked = "do session.select session_id=session:stub window_id=window:w -C client:app";
     assert_eq!(temp.calls("session.select"), [asked]);
+    // Rex may leave the state out.
+    temp.clients(&[
+        stale,
+        &app.replace(r#""connection_state":"connected","#, ""),
+    ]);
+    assert_eq!(go(), PaneFocus::Shown);
+    assert_eq!(temp.calls("session.select"), [asked; 2]);
 
     // No app that shows tsk, or two of them: none is asked.
     for clients in [&[other, stale, cli][..], &[app, app]] {
         temp.clients(clients);
         assert_eq!(go(), PaneFocus::OtherSession);
     }
-    assert_eq!(temp.calls("session.select").len(), 1);
+    assert_eq!(temp.calls("session.select").len(), 2);
 
     temp.clients(&[app]);
     fs::write(temp.0.join("select-fails"), "").expect("flag");

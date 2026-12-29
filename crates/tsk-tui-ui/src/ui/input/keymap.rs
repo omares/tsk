@@ -257,7 +257,7 @@ pub(super) const NORMAL_KEYMAP: &[NormalKeyEntry] = &[
     NormalKeyEntry {
         code: KeyCode::Char('g'),
         intent: BoardIntent::FocusAgent,
-        help_chord: "ctrl+g",
+        help_chord: "g",
         help_label: "go to the task's agent",
         modifier: NormalModifier::Ctrl,
     },
