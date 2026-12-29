@@ -113,17 +113,17 @@ pub fn parse_flag_dispatch(args: &[String]) -> Result<FlagDispatch, String> {
     Ok(parsed)
 }
 
-/// Parsed `diff` input.
+/// Parsed input of a verb that takes one task and nothing else: `diff` and `focus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FlagDiff {
+pub struct FlagTask {
     pub task: Option<TaskAddress>,
     pub state_dir: Option<PathBuf>,
     pub help: bool,
 }
 
-pub fn parse_flag_diff(args: &[String]) -> Result<FlagDiff, String> {
-    let mut cursor = ArgCursor::for_verb(args, "diff")?;
-    let mut parsed = FlagDiff {
+pub fn parse_flag_task(args: &[String], verb: &str) -> Result<FlagTask, String> {
+    let mut cursor = ArgCursor::for_verb(args, verb)?;
+    let mut parsed = FlagTask {
         task: None,
         state_dir: None,
         help: false,
@@ -135,9 +135,9 @@ pub fn parse_flag_diff(args: &[String]) -> Result<FlagDiff, String> {
         }
         match flag {
             "--help" => parsed.help = true,
-            flag if flag.starts_with('-') => return Err(format!("unknown diff argument {flag}")),
+            flag if flag.starts_with('-') => return Err(format!("unknown {verb} argument {flag}")),
             value if parsed.task.is_some() => {
-                return Err(format!("unexpected diff argument {value}"))
+                return Err(format!("unexpected {verb} argument {value}"))
             }
             value => parsed.task = Some(parse_task_address(value)?),
         }

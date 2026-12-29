@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
-use std::sync::{Arc, Mutex};
 
 use crate::agents::{find_unix_program, DiffSettings, RenderContext, RenderedLaunch};
 use crate::domain::{AgentHost, Dispatch, Task};
 
 use super::{
+    job::Job,
     launcher::{
         launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
     },
@@ -161,24 +161,7 @@ pub struct OpenedDiff {
 }
 
 /// Handle for a diff opening off the board's event loop.
-#[derive(Debug, Clone, Default)]
-pub struct DiffJob(Arc<Mutex<Option<Result<OpenedDiff, DiffError>>>>);
-
-impl DiffJob {
-    pub fn finish(&self, result: Result<OpenedDiff, DiffError>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result);
-    }
-
-    pub fn take(&self) -> Option<Result<OpenedDiff, DiffError>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-    }
-}
+pub type DiffJob = Job<Result<OpenedDiff, DiffError>>;
 
 /// The argv for `request`, with its program found and its agent looked up. The host is asked
 /// only when the command names `{agent_pane}`.

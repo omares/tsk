@@ -43,8 +43,8 @@ use serde_json::{json, Value};
 use crate::domain::AgentHost;
 
 use super::{
-    CreatedWorktree, FoundAgent, OpenSessionError, PaneAgent, PromptError, Reuse, ReviewPane,
-    ReviewPaneState, RootPaneError, WorkspaceClosed,
+    CreatedWorktree, FocusError, FoundAgent, OpenSessionError, PaneAgent, PaneFocus, PromptError,
+    Reuse, ReviewPane, ReviewPaneState, RootPaneError, WorkspaceClosed,
 };
 
 /// Rex's exit status for a target that does not exist (`session target … not found`).
@@ -384,6 +384,66 @@ pub fn close_block(program: &Path, pane: &str) -> Result<(), String> {
         true => Ok(()),
         false => Err(format!("rex block {pane} not found")),
     }
+}
+
+/// Focus `pane` (`<session>/<block>`), which makes its tab the active one of its session. When
+/// that is not the session tsk runs in, the Rex app that shows tsk is asked to show it. Whatever
+/// the app does, the pane has the focus.
+pub fn focus_block(program: &Path, here: &RexHere, pane: &str) -> Result<PaneFocus, String> {
+    let (session, block) = split_pane(pane)?;
+    if !is_full_session_id(session) {
+        return Err(format!("{session} is not a Rex session"));
+    }
+    let request = json!({"session_id": session, "block_id": block}).to_string();
+    rex_json(rex(
+        program,
+        &["api", "call", "session.focus_block", &request],
+    )?)?;
+    let Ok(here) = here_session(program, here) else {
+        return Ok(PaneFocus::Unknown);
+    };
+    if here == session || select_session(program, &here, session, block) {
+        return Ok(PaneFocus::Shown);
+    }
+    Ok(PaneFocus::OtherSession)
+}
+
+/// Ask the Rex app that holds the session `here` to show `session`, at the tab of `block`. False
+/// when it did not, or when no single app is known to hold `here`.
+fn select_session(program: &Path, here: &str, session: &str, block: &str) -> bool {
+    let Some(client) = app_client(program, here) else {
+        return false;
+    };
+    let target = resolve(program, "block", block).ok().flatten();
+    let window = target
+        .as_ref()
+        .and_then(|target| target.get("window_id")?.as_str())
+        .map(|window| format!("window_id={window}"));
+    let session = format!("session_id={session}");
+    let mut args = vec!["do", "session.select", session.as_str()];
+    args.extend(window.as_deref());
+    args.extend(["-C", client.as_str()]);
+    rex(program, &args).is_ok_and(|output| output.status.success())
+}
+
+/// The one Rex app that holds `session` and has not lost its connection: Rex asks to take a
+/// missing or unknown state as connected. It refuses an action without a client as soon
+/// as it lists several, a stale one included.
+fn app_client(program: &Path, session: &str) -> Option<String> {
+    let listed = rex_json(rex(program, &["client", "ls", "--json"]).ok()?).ok()?;
+    let mut apps = listed.get("clients")?.as_array()?.iter().filter(|client| {
+        client.pointer("/info/kind").and_then(Value::as_str) == Some("app")
+            && client.get("connection_state").and_then(Value::as_str) != Some("lost")
+            && client
+                .get("session_ids")
+                .and_then(Value::as_array)
+                .is_some_and(|held| held.iter().any(|id| id.as_str() == Some(session)))
+    });
+    let app = apps.next()?;
+    if apps.next().is_some() {
+        return None;
+    }
+    app.get("client_id")?.as_str().map(str::to_string)
 }
 
 /// Look up a reviewer block labelled exactly `label` in the recorded workspace `workspace_id`,
@@ -1156,16 +1216,38 @@ pub fn find_agent(
     agent: Option<&str>,
     worktree: &Path,
 ) -> Result<FoundAgent, RootPaneError> {
-    let Some(found) = find_agent_entry(program, workspace_id, agent, Some(worktree))? else {
-        return Err(no_agent_block(program, workspace_id, agent)?);
-    };
-    let (read, label) = block_agent(program, &found.session, &found.block, found.label)
+    match find_agent_entry(program, workspace_id, agent, Some(worktree))? {
+        Some(entry) => read_entry(program, entry),
+        None => Err(no_agent_block(program, workspace_id, agent)?),
+    }
+}
+
+/// The agent in the block `entry`.
+fn read_entry(program: &Path, entry: AgentEntry) -> Result<FoundAgent, RootPaneError> {
+    let (read, label) = block_agent(program, &entry.session, &entry.block, entry.label)
         .map_err(RootPaneError::Failed)?;
     Ok(FoundAgent {
-        pane: pane_id(&found.session, &found.block),
+        pane: pane_id(&entry.session, &entry.block),
         label: label.clone(),
         agent: seam_agent(read, label),
     })
+}
+
+/// [`find_agent`] for going to its pane: a block that may be the agent under another label is
+/// [`FocusError::Unlabelled`], since [`find_agent`] tells how to relaunch.
+pub fn agent_to_focus(
+    program: &Path,
+    workspace_id: &str,
+    agent: Option<&str>,
+    worktree: &Path,
+) -> Result<FoundAgent, FocusError> {
+    if let Some(entry) = find_agent_entry(program, workspace_id, agent, Some(worktree))? {
+        return Ok(read_entry(program, entry)?);
+    }
+    match without_agent(program, workspace(workspace_id).map_err(FocusError::Host)?)? {
+        Leftover::Empty | Leftover::Idle { .. } => Err(FocusError::AgentGone),
+        Leftover::Busy { process, .. } => Err(FocusError::Unlabelled { process }),
+    }
 }
 
 /// Why [`agent_block`] found no agent block in an open `workspace_id`: its agent is gone

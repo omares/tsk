@@ -237,6 +237,18 @@ Some diff tools send comments to an agent. With [`{agent_pane}`](/docs/storage/#
 
 When nothing opens, the status row says why, such as `T12 has no dispatch, so no worktree to diff`.
 
+## Go to the agent
+
+In Rex, press `ctrl+g` on the board or the task page to go to the pane the task's agent runs in. The palette has it as **go to agent**. In a terminal, use [`tsk focus T12`](/docs/cli/#focus).
+
+- The task needs a [dispatch](/docs/dispatch/#dispatch) on this machine whose agent is still running. Its status does not matter.
+- It works after you moved the agent's tab, also to another session.
+- For an agent in another session, tsk asks the Rex app that shows your board to show that session. When no app does, or when two apps show your board, the status row tells you to switch.
+- With tasks marked, `ctrl+g` goes to the agent of the task under the cursor.
+- Agents in Herdr cannot be reached this way.
+
+Going to an agent never changes the task. When it cannot, the status row says why, such as `T12's agent is not running`.
+
 ## Artifacts
 
 An artifact is a reference on a task: a URL, or the absolute path of a file. tsk keeps the reference and never copies, fetches, or checks what it points at. Attach one with [`tsk artifacts`](/docs/cli/#artifacts), or with `--artifact` when you [block](/docs/cli/#block) a task or [put it up for review](/docs/cli/#review).

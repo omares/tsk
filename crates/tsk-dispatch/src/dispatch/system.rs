@@ -26,6 +26,7 @@ use super::{
     },
     diff::{DiffJob, DiffRequest},
     exec::ExecutionRouter,
+    focus::{FocusError, FocusJob, FocusRequest, PaneFocus},
     launcher::{launcher_file_name, launcher_stem},
     pr,
     reply::ReplyJob,
@@ -784,6 +785,22 @@ impl DispatchHost for SystemDispatchHost {
 
     fn begin_diff(&mut self, request: DiffRequest) -> DiffJob {
         self.begin_diff_impl(request)
+    }
+
+    fn agent_to_focus(
+        &mut self,
+        record: &Dispatch,
+        agent: Option<&str>,
+    ) -> Result<FoundAgent, FocusError> {
+        self.agent_to_focus_impl(record, agent)
+    }
+
+    fn focus_pane(&mut self, pane: &str) -> Result<PaneFocus, String> {
+        self.focus_pane_impl(pane)
+    }
+
+    fn begin_focus(&mut self, request: FocusRequest) -> FocusJob {
+        self.begin_focus_impl(request)
     }
 
     fn begin_review_launch(&mut self, request: ReviewLaunchRequest) -> ReviewLaunchJob {

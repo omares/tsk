@@ -19,6 +19,7 @@ pub enum Surface {
     Approve,
     Clean,
     Diff,
+    Focus,
     Edit,
     Trash,
     Backup,
@@ -137,6 +138,7 @@ pub fn route<S: AsRef<str>>(
             "approve" => Surface::Approve,
             "clean" => Surface::Clean,
             "diff" => Surface::Diff,
+            "focus" => Surface::Focus,
             "edit" => Surface::Edit,
             "trash" => Surface::Trash,
             "backup" => Surface::Backup,
@@ -334,6 +336,11 @@ mod tests {
     #[test]
     fn diff_positional_selects_diff_surface() {
         assert_eq!(route(["tsk", "diff", "T3"], None), Surface::Diff);
+    }
+
+    #[test]
+    fn focus_positional_selects_focus_surface() {
+        assert_eq!(route(["tsk", "focus", "T3"], None), Surface::Focus);
     }
 
     #[test]

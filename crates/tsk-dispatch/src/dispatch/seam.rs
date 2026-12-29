@@ -19,6 +19,7 @@ use super::{
     },
     diff::{open_diff_with_host, DiffJob, DiffRequest},
     exec::ExecutionRouter,
+    focus::{focus_agent_with_host, FocusError, FocusJob, FocusRequest, PaneFocus},
     launch::launch_bulk_job,
     launcher::unwritten_launcher,
     pr,
@@ -813,6 +814,28 @@ pub trait DispatchHost {
     {
         let job = DiffJob::default();
         job.finish(open_diff_with_host(&request, self));
+        job
+    }
+    /// [`Self::find_agent`], with what going to the agent has to say when it is not found.
+    fn agent_to_focus(
+        &mut self,
+        record: &Dispatch,
+        agent: Option<&str>,
+    ) -> Result<FoundAgent, FocusError> {
+        Ok(self.find_agent(record, agent)?)
+    }
+    /// Focus `pane`, and show it to the person where the host can.
+    fn focus_pane(&mut self, _pane: &str) -> Result<PaneFocus, String> {
+        Err("this host cannot focus a pane".into())
+    }
+    /// Go to a task's agent off the event loop where the host can. The default lands it before
+    /// returning (test hosts).
+    fn begin_focus(&mut self, request: FocusRequest) -> FocusJob
+    where
+        Self: Sized,
+    {
+        let job = FocusJob::default();
+        job.finish(focus_agent_with_host(&request, self));
         job
     }
     /// Launch a reviewer off the event loop where the host can. The default runs inline before

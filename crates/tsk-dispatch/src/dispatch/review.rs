@@ -6,13 +6,13 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::agents::{AgentProfile, AgentProfiles, RenderContext};
 use crate::domain::{AgentHost, BlockOn, Dispatch, DomainState, HumanStatus, Task, TaskScope};
 
 use super::{
+    job::Job,
     launcher::{launcher_command, launcher_key, powershell_launch_line, sh_launch_line},
     naming::{agent_name, rendered_artifacts, rendered_steps, short_hash_hex},
     route::{other_host, owned_elsewhere},
@@ -323,24 +323,7 @@ impl From<RootPaneError> for ReviewLaunchError {
 }
 
 /// Handle for a reviewer launch running off the board's event loop.
-#[derive(Debug, Clone, Default)]
-pub struct ReviewLaunchJob(Arc<Mutex<Option<Result<ReviewLaunch, ReviewLaunchError>>>>);
-
-impl ReviewLaunchJob {
-    pub fn finish(&self, result: Result<ReviewLaunch, ReviewLaunchError>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result);
-    }
-
-    pub fn take(&self) -> Option<Result<ReviewLaunch, ReviewLaunchError>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-    }
-}
+pub type ReviewLaunchJob = Job<Result<ReviewLaunch, ReviewLaunchError>>;
 
 /// Check non-IO preconditions for launching a reviewer for `task`.
 ///

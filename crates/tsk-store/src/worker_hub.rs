@@ -38,6 +38,8 @@ pub enum WorkerEvent {
     ReviewLaunch,
     /// A task's diff opened beside the board (or failed to).
     Diff,
+    /// A task's agent came to the front (or could not).
+    Focus,
     /// The release check finished.
     UpdateCheck,
     /// A newer copy of a board that is on another machine.

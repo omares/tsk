@@ -4,6 +4,7 @@ mod claim;
 mod cleanup;
 mod diff;
 mod exec;
+mod focus;
 mod herdr_restart;
 #[cfg(unix)]
 mod in_place;

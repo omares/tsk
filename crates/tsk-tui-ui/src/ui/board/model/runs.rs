@@ -301,6 +301,10 @@ pub struct SharedReviewLaunch(Rc<std::cell::RefCell<Option<ReviewLaunchRun>>>);
 #[derive(Debug, Clone, Default)]
 pub struct SharedDiff(Rc<std::cell::RefCell<Option<(u64, crate::dispatch::DiffJob)>>>);
 
+/// The agent being gone to, with its task's number: shared between a board and its project preview.
+#[derive(Debug, Clone, Default)]
+pub struct SharedFocus(Rc<std::cell::RefCell<Option<(u64, crate::dispatch::FocusJob)>>>);
+
 impl SharedBulkDispatch {
     /// A dispatch is still landing.
     pub fn running(&self) -> bool {
@@ -1037,6 +1041,30 @@ impl BoardModel {
         Result<crate::dispatch::OpenedDiff, crate::dispatch::DiffError>,
     )> {
         let mut slot = self.diff.0.borrow_mut();
+        let result = slot.as_ref()?.1.take()?;
+        let (number, _) = slot.take()?;
+        Some((number, result))
+    }
+
+    /// Track a focus on its way off the event loop. Quit does not wait for it: nothing is
+    /// recorded.
+    pub fn begin_focus(&mut self, number: u64, job: crate::dispatch::FocusJob) {
+        *self.focus.0.borrow_mut() = Some((number, job));
+    }
+
+    /// An agent asked for on this board or its project preview has yet to come to the front.
+    pub fn focus_running(&self) -> bool {
+        self.focus.0.borrow().is_some()
+    }
+
+    /// Take what came of the focus, once it landed.
+    pub fn take_focus(
+        &mut self,
+    ) -> Option<(
+        u64,
+        Result<crate::dispatch::PaneFocus, crate::dispatch::FocusError>,
+    )> {
+        let mut slot = self.focus.0.borrow_mut();
         let result = slot.as_ref()?.1.take()?;
         let (number, _) = slot.take()?;
         Some((number, result))

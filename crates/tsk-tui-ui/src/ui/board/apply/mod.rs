@@ -872,9 +872,10 @@ fn apply_board_intent(
         // The app loop performs the OSC 52 write so pure reducer tests stay terminal-free.
         BoardIntent::CopyTaskNumber(_) => return Ok(IntentOutcome::None),
         // The app loop starts the opener, so pure reducer tests never launch a browser.
-        BoardIntent::OpenArtifact | BoardIntent::OpenArtifactAt(_) | BoardIntent::OpenDiff => {
-            return Ok(IntentOutcome::None)
-        }
+        BoardIntent::OpenArtifact
+        | BoardIntent::OpenArtifactAt(_)
+        | BoardIntent::OpenDiff
+        | BoardIntent::FocusAgent => return Ok(IntentOutcome::None),
         BoardIntent::ConfirmCommand | BoardIntent::SelectCommand(_) => {
             // Resolve to the existing intent, then run that exact route. `SelectCommand`
             // reaches here only defensively: every real caller -- the key, paste and

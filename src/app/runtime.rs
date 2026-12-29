@@ -18,6 +18,7 @@ use crate::app::cleanup::runs::finish_queued_cleanup_with_host;
 use crate::app::dispatch_flow::bulk::land_bulk_dispatch_with_host;
 use crate::app::dispatch_flow::diff::land_diff;
 use crate::app::dispatch_flow::dispatch_running;
+use crate::app::dispatch_flow::focus::land_focus;
 use crate::app::dispatch_flow::land_review_launch;
 use crate::app::dispatch_flow::replies::land_replies;
 use crate::app::session;
@@ -409,6 +410,7 @@ pub(in crate::app) fn board_background_step(
     land_workspace_closes(model);
     land_review_launch(model, name_agent);
     land_diff(model);
+    land_focus(model);
     land_cleanup_checks_with_host(
         store,
         domain,
