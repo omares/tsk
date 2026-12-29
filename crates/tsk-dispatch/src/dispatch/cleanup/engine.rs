@@ -7,8 +7,8 @@ use uuid::Uuid;
 use crate::domain::{AgentHost, Dispatch, DomainState, TaskScope};
 
 use super::super::{
-    check::project_there, launcher::launcher_key, pr, rex, route::owned_elsewhere, DispatchHost,
-    HostKind, HostPlatform,
+    check::project_there, herdr_pane, launcher::launcher_key, pr, rex, route::owned_elsewhere,
+    DispatchHost, HostKind, HostPlatform,
 };
 use super::{
     removal::{
@@ -211,8 +211,15 @@ pub(in crate::dispatch) fn clean_here(
     let (worktree, deletion, workspace) = if preview.inspection.worktree_exists {
         let workspace_removed = host_kind.is_hosted() && preview.inspection.workspace_exists;
         let windows = host.platform() == HostPlatform::Windows;
-        let herdr_removes = workspace_removed && !windows && !host.launches_as_command();
-        // Rex has no worktree of its own to remove, and on Windows a running agent holds its files:
+        let herdr_removes = workspace_removed
+            && !windows
+            && !host.launches_as_command()
+            && !herdr_pane::names_pane(&preview.record.session)
+            && !host
+                .holds_other_agents(&preview.record, preview.number)
+                .map_err(CleanupError::Host)?;
+        // Rex has no worktree of its own to remove, nor has a Herdr workspace that the agent shares. On
+        // Windows a running agent holds its files:
         // close first, so no agent runs in the checkout, then remove it with git, which refuses
         // uncommitted work.
         let closed = match workspace_removed && !herdr_removes {

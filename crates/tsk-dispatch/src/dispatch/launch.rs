@@ -25,6 +25,7 @@ use super::{
         CleanupPreview,
     },
     exec::{reconcile, ClaimedLaunch, EnvironmentExecutor, LaunchQuery, Reconciled},
+    herdr_pane,
     host::worktree_path,
     launcher::{
         launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
@@ -319,7 +320,8 @@ pub(super) fn undo_here(
     let windows = host.platform() == HostPlatform::Windows;
     // Closing first ends the agent, so nothing holds the checkout git removes, or writes there. Herdr
     // removes the worktree by its open workspace.
-    let closes_first = windows || host.launches_as_command();
+    let split = herdr_pane::names_pane(workspace);
+    let closes_first = windows || split || host.launches_as_command();
     if closes_first {
         if let Err(error) = host.close_launched(record, number) {
             return Some(both(error));
@@ -338,6 +340,7 @@ pub(super) fn undo_here(
             .map_err(|error| checkout(error.reason()))
     } else {
         match host.worktree_dirty(worktree) {
+            Ok(false) if split => host.remove_git_worktree(&undo.project, worktree),
             Ok(false) => host.remove_host_worktree(workspace),
             Ok(true) => Err(CleanupError::DirtyWorktree.reason()),
             Err(error) => Err(error),
@@ -560,6 +563,8 @@ pub(super) fn launch_here(
     let in_place = eligible.asked.is_none()
         && works_in_place(host, task, profile, settings.as_ref(), &dispatch_settings);
     let placement = host.placement(dispatch_settings.placement_in(profile, settings.as_ref()));
+    // The agent opens in a pane that waits for the launch line, in no workspace of its own.
+    let splits = placement == AgentPlacement::Split && !host.launches_as_command();
     // What a note says of this launch: complete but for what the step it names still makes.
     let creating = |root: Option<PathBuf>, branch: &str, base: LaunchBase| LaunchNote {
         stage: LaunchStage::Creating,
@@ -637,7 +642,7 @@ pub(super) fn launch_here(
                 let from = existing.base_commit.as_deref().or(existing.base.as_deref());
                 let place = (existing.branch.as_str(), from);
                 let (recreated, made) =
-                    make_checkout(host, eligible, in_place, place, None, &label)
+                    make_checkout(host, eligible, (in_place, splits), place, None, &label)
                         .map_err(|reason| create_failed(host, &claim, &note, reason))?;
                 (
                     recreated.path.to_string_lossy().into_owned(),
@@ -664,7 +669,10 @@ pub(super) fn launch_here(
                 let mut session = existing.session.clone();
                 let pane = match reuse {
                     Reuse::Type(pane) => {
-                        session = rex::record_id(&session, &pane);
+                        session = match agent_host {
+                            AgentHost::Rex => rex::record_id(&session, &pane),
+                            AgentHost::Herdr => herdr_pane::record_id(&session, &pane),
+                        };
                         pane
                     }
                     Reuse::Replace(pane) => {
@@ -703,10 +711,9 @@ pub(super) fn launch_here(
                 let (reopened, made) = match in_folder {
                     true => {
                         let place = (existing.branch.as_str(), None);
-                        open_on_branch(host, eligible, folder, place, None, &label)
+                        open_on_branch(host, eligible, splits, folder, place, None, &label)
                     }
-                    false => host
-                        .open_worktree(project, folder, &label)
+                    false => open_place(host, splits, project, folder, &label)
                         .map(|opened| (opened, Created::Workspace)),
                 }
                 .map_err(DispatchError::Host)?;
@@ -765,8 +772,9 @@ pub(super) fn launch_here(
                 Some(choice.commit.as_deref().unwrap_or(&base)),
             );
             let new = choice.commit.clone();
-            let (created, made) = make_checkout(host, eligible, in_place, place, new, &label)
-                .map_err(|reason| create_failed(host, &claim, &note, reason))?;
+            let (created, made) =
+                make_checkout(host, eligible, (in_place, splits), place, new, &label)
+                    .map_err(|reason| create_failed(host, &claim, &note, reason))?;
             (
                 created.path.to_string_lossy().into_owned(),
                 created.branch,
@@ -780,11 +788,6 @@ pub(super) fn launch_here(
             )
         };
 
-    // A relaunch reuses the pane; never rename an agent that is still running there, it may be
-    // the previous launch under another assignee. An unanswered check counts as occupied.
-    // A host that launches as a session's command labels the agent there instead.
-    let name_launch = !host.launches_as_command()
-        && (relaunched.is_none() || host.pane_has_agent(&pane_id) == Ok(false));
     let steps = rendered_steps(task);
     let artifacts = rendered_artifacts(task);
     let short_base = base
@@ -851,10 +854,32 @@ pub(super) fn launch_here(
             ),
         created: made,
     };
+    let mut pane_id = pane_id;
+    if splits && undo.created != Created::Nothing {
+        match host.open_agent_split(&agent, Path::new(&record.worktree)) {
+            Ok((session, pane)) => {
+                // Whoever picks this up goes on in that pane instead of opening another one.
+                let _ = claim.note_session(LaunchStage::Created, &session);
+                record.session = session;
+                pane_id = pane;
+            }
+            Err(reason) => {
+                let left = undo_launch(host, number, &record, &undo);
+                let _ = leave_for_next(&claim, &undo, left.as_ref(), false);
+                let error = DispatchError::Host(reason);
+                return Err(noting_left(error, left.as_ref(), &undo, &record));
+            }
+        }
+    }
+    // A relaunch reuses the pane; never rename an agent that is still running there, it may be
+    // the previous launch under another assignee. An unanswered check counts as occupied.
+    // A host that launches as a session's command labels the agent there instead.
+    let name_launch = !host.launches_as_command()
+        && (relaunched.is_none() || host.pane_has_agent(&pane_id) == Ok(false));
     // A pane that is handed two lines runs them in turn; two tabs run side by side.
     let launcher = match host.launches_as_command() {
         true => own_launcher(&launcher_key(&record)),
-        false => record.session.clone(),
+        false => launcher_key(&record),
     };
     if undo.created != Created::Nothing {
         pane_use = PaneUse::New(placement);
@@ -928,14 +953,7 @@ pub(super) fn launch_here(
             if noted.is_ok() && !(may_run && open) {
                 host.remove_launcher(&launcher);
             }
-            let error = match &left {
-                None => error,
-                Some(left) => error.noting(&format!("left behind: {}", left.what)),
-            };
-            return Err(match undo.resumed {
-                false => error,
-                true => error.noting(&kept_worktree(&record.worktree)),
-            });
+            return Err(noting_left(error, left.as_ref(), &undo, &record));
         }
     }
     if long_paths_off {
@@ -949,6 +967,23 @@ pub(super) fn launch_here(
         undo,
         claim,
     })
+}
+
+/// `error`, with what the launch that failed with it had to leave.
+fn noting_left(
+    error: DispatchError,
+    left: Option<&LeftBehind>,
+    undo: &LaunchUndo,
+    record: &Dispatch,
+) -> DispatchError {
+    let error = match left {
+        None => error,
+        Some(left) => error.noting(&format!("left behind: {}", left.what)),
+    };
+    match undo.resumed {
+        false => error,
+        true => error.noting(&kept_worktree(&record.worktree)),
+    }
 }
 
 /// Whether a launch of `task` that makes its place on this machine works on a branch in the
@@ -967,21 +1002,44 @@ pub(super) fn works_in_place(
 }
 
 /// Make the place a launch works in: a worktree, or `in_place` the task's branch in the project's
-/// own folder. `branch_from` is the commit of a branch that is new, which an undo may delete.
+/// own folder. One that `splits` gets no workspace. `branch_from` is the commit of a branch that is new, which an undo may delete.
 fn make_checkout(
     host: &mut impl DispatchHost,
     eligible: &EligibleDispatch,
-    in_place: bool,
+    (in_place, splits): (bool, bool),
     (branch, from): (&str, Option<&str>),
     branch_from: Option<String>,
     label: &str,
 ) -> Result<(CreatedWorktree, Created), String> {
     let project = eligible.project.as_path();
     if in_place {
-        return open_on_branch(host, eligible, project, (branch, from), branch_from, label);
+        let place = (branch, from);
+        return open_on_branch(host, eligible, splits, project, place, branch_from, label);
     }
-    let created = host.create_worktree(project, branch, from, label)?;
+    let created = match splits {
+        true => host.create_checkout(project, branch, from)?,
+        false => host.create_worktree(project, branch, from, label)?,
+    };
     Ok((created, Created::Worktree { branch_from }))
+}
+
+/// Open a workspace on the checkout `folder`, unless its agent `splits`: that pane opens later.
+fn open_place(
+    host: &mut impl DispatchHost,
+    splits: bool,
+    project: &Path,
+    folder: &Path,
+    label: &str,
+) -> Result<CreatedWorktree, String> {
+    match splits {
+        true => Ok(CreatedWorktree {
+            path: folder.to_path_buf(),
+            branch: String::new(),
+            workspace_id: herdr_pane::pending_id(folder),
+            root_pane_id: String::new(),
+        }),
+        false => host.open_worktree(project, folder, label),
+    }
 }
 
 /// Check `branch` out in the project's own `folder` and open a workspace on it, or leave the folder
@@ -989,6 +1047,7 @@ fn make_checkout(
 fn open_on_branch(
     host: &mut impl DispatchHost,
     eligible: &EligibleDispatch,
+    splits: bool,
     folder: &Path,
     (branch, from): (&str, Option<&str>),
     branch_from: Option<String>,
@@ -996,7 +1055,7 @@ fn open_on_branch(
 ) -> Result<(CreatedWorktree, Created), String> {
     let project = eligible.project.as_path();
     let previous = host.check_out_branch(project, eligible.id, branch, from)?;
-    match (host.open_worktree(project, folder, label), previous) {
+    match (open_place(host, splits, project, folder, label), previous) {
         (Ok(opened), previous) => {
             let created = CreatedWorktree {
                 path: folder.to_path_buf(),

@@ -75,7 +75,7 @@ pub struct Notice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentHost {
-    /// A Herdr workspace.
+    /// A Herdr workspace, or one pane of a workspace it shares.
     Herdr,
     /// A Rex tab, or one pane of a tab it shares (or, for a dispatch from before tabs, a whole Rex
     /// session).
@@ -130,7 +130,11 @@ impl AgentHost {
                 Some(_) => {}
             }
         }
-        Self::of_legacy_id(id).noun()
+        match Self::of_legacy_id(id) {
+            // One pane of a workspace it shares: `<workspace>/<pane>`.
+            Self::Herdr if id.contains('/') => "pane",
+            host => host.noun(),
+        }
     }
 
     /// The host's name as users see it: `Herdr` or `Rex`.

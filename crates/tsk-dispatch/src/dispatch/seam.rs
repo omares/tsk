@@ -571,6 +571,26 @@ pub trait DispatchHost {
     fn placement(&self, _wanted: AgentPlacement) -> AgentPlacement {
         AgentPlacement::Tab
     }
+    /// Make a worktree with git alone, for an agent that opens in a pane of a workspace it shares.
+    /// Its workspace id is provisional until [`Self::open_agent_split`].
+    fn create_checkout(
+        &mut self,
+        _project: &Path,
+        _branch: &str,
+        _base: Option<&str>,
+    ) -> Result<CreatedWorktree, String> {
+        Err("this host cannot open an agent in a split".into())
+    }
+    /// Open a shell in `worktree` beside the pane tsk runs in, named for `agent`, for the launch line:
+    /// `(workspace id, pane id)`. Only a host whose [`Self::placement`] answers a split, and that does
+    /// not [launch as a command](Self::launches_as_command), has one.
+    fn open_agent_split(
+        &mut self,
+        _agent: &str,
+        _worktree: &Path,
+    ) -> Result<(String, String), String> {
+        Err("this host cannot open an agent in a split".into())
+    }
     /// Open the tab or pane that runs `command` in `worktree`, labelled `label`: `(workspace id,
     /// pane id, note)`, with a note on what did not go as asked. `placement` is what
     /// [`Self::placement`] gave. `near` is the workspace a relaunch replaces, whose session a tab
@@ -634,6 +654,11 @@ pub trait DispatchHost {
     /// The pause before cleanup checks a worktree again that files still in use blocked: a
     /// closed workspace's agent may take a moment to exit.
     fn wait_before_retry(&mut self) {}
+    /// Whether the workspace of task `number`'s dispatch, `record`, holds another task's agent by now.
+    /// It then stays open, so the host cannot remove the worktree with it.
+    fn holds_other_agents(&mut self, _record: &Dispatch, _number: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Close the workspace of task `number`'s dispatch, `record`. Rex needs the task to
     /// tell its agent from other work in a session a dispatch from before tabs opened.
     fn close_task_workspace(

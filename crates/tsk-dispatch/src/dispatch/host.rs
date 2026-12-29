@@ -17,6 +17,7 @@ use crate::domain::{AgentHost, Dispatch};
 
 use serde_json::Value;
 
+use super::herdr_pane::{self, HerdrHere};
 use super::naming::Rename;
 use super::system::git::{canonical_cleanup_path, same_path};
 use super::system::herdr::{herdr_checkout_path, herdr_error_code, herdr_json};
@@ -60,11 +61,18 @@ impl HostKind {
         }
     }
 
-    /// The Herdr pane this process runs in (`HERDR_PANE_ID`), which a diff opens beside.
-    pub fn herdr_here() -> Option<String> {
-        std::env::var("HERDR_PANE_ID")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
+    /// The Herdr workspace and pane this process runs in (`HERDR_WORKSPACE_ID`, `HERDR_PANE_ID`),
+    /// which a diff and a split agent open beside.
+    pub fn herdr_here() -> HerdrHere {
+        let var = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        };
+        HerdrHere {
+            workspace: var("HERDR_WORKSPACE_ID"),
+            pane: var("HERDR_PANE_ID"),
+        }
     }
 
     /// The host named by `HERDR_ENV`, `REX_BLOCK`, and `REX_SESSION`. Rex 1.0.1 sets `REX_BLOCK`
@@ -129,6 +137,9 @@ impl HostKind {
     /// host's own command.
     pub(super) fn workspace_open_on(self, cli: &Path, record: &Dispatch, worktree: &Path) -> bool {
         match self {
+            Self::Herdr if herdr_pane::names_pane(&record.session) => {
+                herdr_dispatch_open(cli, record, worktree).unwrap_or(true)
+            }
             Self::Herdr => herdr_workspace_open_on(cli, &record.session, worktree),
             Self::Rex => rex_dispatch_open(cli, record, worktree).unwrap_or(true),
             Self::Standalone => false,
@@ -144,7 +155,7 @@ impl HostKind {
         record: &Dispatch,
         project: &Path,
     ) -> bool {
-        if self != Self::Herdr {
+        if self != Self::Herdr || herdr_pane::names_pane(&record.session) {
             return self.workspace_open_on(cli, record, project);
         }
         let Some(agent) = super::naming::agent_prefix_of_branch(&record.branch) else {
@@ -161,14 +172,14 @@ impl HostKind {
     /// than `worktree`. One that is closed gets a new workspace.
     ///
     /// Rex tabs name no checkout. A relaunch there opens its block in `worktree`, or types into a
-    /// shell it finds in it.
+    /// shell it finds in it. A pane in a shared Herdr workspace is found by its agent and worktree.
     pub(super) fn confirm_workspace(
         self,
         herdr: &Path,
         workspace_id: &str,
         worktree: &Path,
     ) -> Result<(), String> {
-        if self != Self::Herdr {
+        if self != Self::Herdr || herdr_pane::names_pane(workspace_id) {
             return Ok(());
         }
         match herdr_workspace_checkout(herdr, workspace_id)? {
@@ -186,7 +197,8 @@ impl HostKind {
     ///
     /// Rex knows no worktrees: the tab is looked up by its recorded id, and `worktree`
     /// (already registered with git at the recorded path) must sit where tsk puts a checkout of
-    /// its branch, `<root>/<repo>/<directory>`, whether or not the session is still open.
+    /// its branch, `<root>/<repo>/<directory>`, whether or not the session is still open. So it is for
+    /// an agent in one pane of a Herdr workspace, whose worktree git made.
     pub(super) fn worktree_workspace(
         self,
         cli: &Path,
@@ -195,6 +207,10 @@ impl HostKind {
         worktree: &Path,
     ) -> Result<(bool, bool), String> {
         match self {
+            Self::Herdr if herdr_pane::names_pane(&record.session) => Ok((
+                herdr_dispatch_open(cli, record, worktree)?,
+                follows_path_rule(project, &record.branch, worktree),
+            )),
             Self::Herdr => herdr_worktree_workspace(cli, project, &record.session, worktree),
             Self::Rex => Ok((
                 rex_dispatch_open(cli, record, worktree)?,
@@ -254,6 +270,12 @@ fn follows_path_rule_on(project: &Path, branch: &str, worktree: &Path, windows: 
 fn rex_dispatch_open(cli: &Path, record: &Dispatch, worktree: &Path) -> Result<bool, String> {
     let number = super::naming::task_of_branch(&record.branch);
     super::rex::dispatch_open(cli, &record.session, number, worktree)
+}
+
+/// [`herdr_pane::is_open`] for the task that the branch of `record` names.
+fn herdr_dispatch_open(cli: &Path, record: &Dispatch, worktree: &Path) -> Result<bool, String> {
+    let number = super::naming::task_of_branch(&record.branch);
+    herdr_pane::is_open(cli, &record.session, number, worktree)
 }
 
 /// Whether the recorded workspace is still open on `worktree`, a checkout already deleted.

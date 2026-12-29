@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::super::{
-    CreatedWorktree, PaneAgent, PaneAnchor, PromptError, RenameError, RootPaneError,
+    rex, CreatedWorktree, PaneAgent, PaneAnchor, PromptError, RenameError, RootPaneError,
 };
 
 pub(in crate::dispatch) fn herdr_error_code(stderr: &[u8]) -> Option<String> {
@@ -103,7 +103,8 @@ pub(in crate::dispatch) fn herdr_agent_pane(list: &Value, agent: Option<&str>) -
 
 /// [`herdr_agent_pane`], with the label the list gives that pane (`None` for none or empty).
 /// The fallback skips reviewer and diff panes (`review-t<n>-<profile>`, `diff-t<n>`) so a closed
-/// builder pane never makes `start_route` or `dispatch again` take one for the builder.
+/// builder pane never makes `start_route` or `dispatch again` take one for the builder. It skips the
+/// panes of another task's agent too, which may have opened there as a split.
 pub(in crate::dispatch) fn herdr_agent_pane_labelled(
     list: &Value,
     agent: Option<&str>,
@@ -117,13 +118,21 @@ pub(in crate::dispatch) fn herdr_agent_pane_labelled(
         .or_else(|| {
             panes
                 .iter()
-                .find(|pane| !label(pane).is_some_and(super::super::diff::is_side_pane_label))
+                .find(|pane| !label(pane).is_some_and(|label| is_not_builder(label, agent)))
         })?;
     let pane = found.get("pane_id")?.as_str()?.to_string();
     let label = label(found)
         .filter(|label| !label.is_empty())
         .map(str::to_string);
     Some((pane, label))
+}
+
+/// Whether a pane labelled `label` is a reviewer's or a diff's, or that of the agent of another task
+/// than the one `agent` is named for.
+fn is_not_builder(label: &str, agent: Option<&str>) -> bool {
+    let task = agent.and_then(rex::agent_task);
+    super::super::diff::is_side_pane_label(label)
+        || (task.is_some() && rex::agent_task(label).is_some_and(|other| Some(other) != task))
 }
 
 /// Find the pane in a `herdr pane list` answer labelled exactly `label`, returning
@@ -154,8 +163,8 @@ pub(in crate::dispatch) fn herdr_review_pane_entry(
 }
 
 /// Whether a `herdr pane list` answer contains at least one pane and every pane is labelled as
-/// a reviewer or diff pane (`review-t<n>-...`, `diff-t<n>`).
-pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
+/// a reviewer or diff pane (`review-t<n>-...`, `diff-t<n>`), or as another task's agent than `agent`.
+pub(in crate::dispatch) fn herdr_only_side_panes(list: &Value, agent: Option<&str>) -> bool {
     list.pointer("/result/panes")
         .and_then(Value::as_array)
         .is_some_and(|panes| {
@@ -163,7 +172,7 @@ pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
                 && panes.iter().all(|pane| {
                     pane.get("label")
                         .and_then(Value::as_str)
-                        .is_some_and(super::super::diff::is_side_pane_label)
+                        .is_some_and(|label| is_not_builder(label, agent))
                 })
         })
 }
@@ -173,10 +182,15 @@ pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
 pub(in crate::dispatch) fn herdr_missing_builder_pane(
     list: &Value,
     workspace_id: &str,
+    agent: Option<&str>,
 ) -> RootPaneError {
-    if herdr_only_review_panes(list) {
+    if herdr_only_side_panes(list, None) {
         RootPaneError::Failed(format!(
             "herdr workspace {workspace_id} has only a reviewer or diff pane left; close it to relaunch"
+        ))
+    } else if herdr_only_side_panes(list, agent) {
+        RootPaneError::Failed(format!(
+            "herdr workspace {workspace_id} has only panes of other tasks left; close them to relaunch"
         ))
     } else {
         RootPaneError::Failed(format!("herdr workspace {workspace_id} has no root pane"))
@@ -237,7 +251,7 @@ pub(in crate::dispatch) fn herdr_process_info_is_shell(value: &Value) -> bool {
 }
 
 /// Split `anchor` to the right with a shell in `cwd`, and focus the new pane if asked: its id.
-pub(super) fn herdr_split_right(
+pub(in crate::dispatch) fn herdr_split_right(
     program: &Path,
     anchor: &str,
     cwd: &Path,
@@ -278,7 +292,7 @@ pub(super) fn herdr_pane_is_shell(program: &Path, pane_id: &str) -> bool {
 }
 
 /// `herdr pane close <pane_id>`.
-pub(super) fn herdr_close_pane(program: &Path, pane_id: &str) -> Result<(), String> {
+pub(in crate::dispatch) fn herdr_close_pane(program: &Path, pane_id: &str) -> Result<(), String> {
     let output = crate::process::output(
         Command::new(program).args(["pane", "close", pane_id]),
         "herdr",

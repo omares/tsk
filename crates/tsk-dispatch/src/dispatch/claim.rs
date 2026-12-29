@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::{Dispatch, DomainState, HumanStatus, Task};
+use crate::domain::{AgentHost, Dispatch, DomainState, HumanStatus, Task};
 use crate::fsperm;
 use crate::store::{StoreError, TaskStore};
 
@@ -24,11 +24,12 @@ use super::{
     check::{checkouts_here, project_there, status_touched, EligibleDispatch},
     cleanup::CleanupError,
     exec::{look_up, FoundLaunch, LaunchAck},
+    herdr_pane,
     launch::LaunchUndo,
     naming::workspace_label,
     record,
     system::in_place::is_project_folder,
-    AgentNaming, DispatchError, DispatchHost, HostKind,
+    AgentNaming, DispatchError, DispatchHost, HostKind, RootPaneError,
 };
 
 /// Where launch claims live, beside the store.
@@ -680,6 +681,21 @@ pub(super) fn leftover(
             // The project's own folder gets a new workspace each time: go on in the one it has.
             let in_place = is_project_folder(&note.project, &worktree.path);
             if in_place && !record.session.is_empty() && host.root_pane(&record.session).is_ok() {
+                return Ok(Leftover::Worktree(record));
+            }
+            // An agent in a split has no workspace to open. Its pane may be there already.
+            let has_pane = herdr_pane::names_pane(&record.session);
+            if record.host == AgentHost::Herdr && (note.shares_tab || has_pane) {
+                record.worktree = worktree.path.to_string_lossy().into_owned();
+                let is_open = match has_pane.then(|| host.find_agent(&record, Some(&note.agent))) {
+                    Some(Err(RootPaneError::Failed(reason))) => {
+                        return Err(DispatchError::Host(reason))
+                    }
+                    found => matches!(found, Some(Ok(_))),
+                };
+                if !is_open {
+                    record.session = herdr_pane::pending_id(&worktree.path);
+                }
                 return Ok(Leftover::Worktree(record));
             }
             // Opening a worktree that is open already answers with its workspace.

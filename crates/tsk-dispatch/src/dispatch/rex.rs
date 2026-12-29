@@ -70,7 +70,7 @@ fn is_full_session_id(id: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
-fn is_session_id(id: &str) -> bool {
+pub(super) fn is_session_id(id: &str) -> bool {
     id.starts_with("session:") || id.starts_with(PENDING_PREFIX)
 }
 
@@ -1756,12 +1756,12 @@ fn is_in(dir: &Path, worktree: &Path) -> bool {
 }
 
 /// The number of the task whose agent or reviewer a pane labelled `label` is for.
-fn labelled_task(label: &str) -> Option<&str> {
+pub(super) fn labelled_task(label: &str) -> Option<&str> {
     agent_task(label).or_else(|| super::review::reviewed_task(label))
 }
 
 /// The number in `t<digits>-<profile>`, the label [`super::agent_name`] gives.
-fn agent_task(label: &str) -> Option<&str> {
+pub(super) fn agent_task(label: &str) -> Option<&str> {
     let (number, profile) = label.strip_prefix('t')?.split_once('-')?;
     let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
     (digits && !profile.is_empty()).then_some(number)
