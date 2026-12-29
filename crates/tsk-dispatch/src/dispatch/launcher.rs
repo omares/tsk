@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::Dispatch;
 
-use super::{review::short_hash_hex, rex, DispatchError, HostPlatform};
+use super::{naming::short_hash_hex, rex, DispatchError, HostPlatform};
 
 /// Test helper: the unwritten launcher path test hosts return so launch lines stay testable
 /// across crate boundaries without changing the `DispatchHost` default for production or

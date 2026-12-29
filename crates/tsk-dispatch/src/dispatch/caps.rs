@@ -160,7 +160,8 @@ capability_view! {
     ) -> Result<CreatedWorktree, String>;
     fn remove_host_worktree(&mut self, _workspace_id: &str) -> Result<(), String>;
     fn close_workspace(&mut self, _workspace_id: &str) -> Result<(), String>;
-    fn close_task_workspace(&mut self, workspace_id: &str, _number: u64) -> Result<(), String>;
+    fn close_task_workspace(&mut self, record: &Dispatch, _number: u64) -> Result<(), String>;
+    fn close_left_reviewers(&mut self, _record: &Dispatch, _number: u64) -> Result<(), String>;
     fn open_agent_session(
         &mut self,
         _near: Option<&str>,
@@ -193,13 +194,13 @@ capability_view! {
     fn agent_pane(&mut self, workspace_id: &str, _agent: &str) -> Result<String, RootPaneError>;
     fn find_agent(
         &mut self,
-        workspace_id: &str,
+        record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError>;
     fn label_pane(&mut self, _pane_id: &str, _label: &str) -> Result<(), String>;
     fn labelled_review_pane(
         &mut self,
-        _workspace_id: &str,
+        _record: &Dispatch,
         _label: &str,
     ) -> Result<Option<ReviewPane>, RootPaneError>;
     fn open_review_pane_beside(

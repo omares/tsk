@@ -157,7 +157,9 @@ const STUB_TAB_CLOSE: &str =
 /// Rex without the method); `session ls` answers from `sessions.json`. A session named in
 /// `away` is one the tab moved out of: its tab and block lists are empty, and any other
 /// call naming it finds nothing. `close-moves` makes the next `session.close_window` find
-/// nothing, as if the tab moved just before, and the next `block.close` as well; `process-moves` makes the next `process` call
+/// nothing, as if the tab moved just before, and the next `block.close` as well (then it names the
+/// session that is `away` from there on); `resume-<block>.json` answers
+/// `program_resume_records`; `process-moves` makes the next `process` call
 /// find nothing and moves the tab out of `session:stub` (`away`).
 /// Every call is logged to `rex.log`, one per line.
 #[cfg(unix)]

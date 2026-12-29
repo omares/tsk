@@ -84,11 +84,11 @@ impl DispatchHost for DiffHost {
     }
     fn find_agent(
         &mut self,
-        workspace: &str,
+        record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
         self.asked
-            .push((workspace.into(), agent.map(str::to_string)));
+            .push((record.session.clone(), agent.map(str::to_string)));
         self.found
             .clone()
             .ok_or_else(|| RootPaneError::WorkspaceGone("closed".into()))

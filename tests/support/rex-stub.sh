@@ -66,7 +66,7 @@ case "$1 $2" in
     block.close)
         if [ -e "$dir/close-fails" ]; then echo 'Error: server busy' >&2; exit 1; fi
         if [ -e "$dir/close-moves" ]; then
-            rm "$dir/close-moves"
+            if [ -s "$dir/close-moves" ]; then mv "$dir/close-moves" "$dir/away"; else rm "$dir/close-moves"; fi
             echo 'Error: block not found (code=not_found)' >&2
             exit 3
         fi
@@ -79,6 +79,8 @@ case "$1 $2" in
 'block call')
     case "$7" in
     program_status) serve status ;;
+    program_resume_records)
+        if [ -e "$dir/resume-$6.json" ]; then show "$dir/resume-$6.json"; else printf '{}'; fi ;;
     process)
         if [ -e "$dir/process-moves" ]; then
             rm "$dir/process-moves"

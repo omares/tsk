@@ -194,7 +194,7 @@ pub(in crate::dispatch) fn clean_here(
             if workspace_removed {
                 // Rex has no worktree of its own to remove: close the tab, so no agent runs
                 // in the checkout, then remove it with git, which refuses uncommitted work.
-                host.close_task_workspace(&preview.record.session, preview.number)
+                host.close_task_workspace(&preview.record, preview.number)
                     .map_err(CleanupError::Host)?;
             }
             remove_marked_worktree(host, &preview)?;
@@ -282,9 +282,8 @@ fn clean_in_place(
     host_kind: HostKind,
     host: &mut impl DispatchHost,
 ) -> Result<CleanupResult, CleanupError> {
-    let session = &preview.record.session;
     let workspace = if host_kind.is_hosted() && preview.inspection.workspace_exists {
-        host.close_task_workspace(session, preview.number)
+        host.close_task_workspace(&preview.record, preview.number)
             .map_err(CleanupError::Host)?;
         WorkspaceCleanup::Removed
     } else {

@@ -278,6 +278,9 @@ impl DispatchHost for FakeHost {
         worktree: &Path,
         command: &[String],
     ) -> Result<(String, Option<String>), String> {
+        if let Some(on_session) = &mut self.on_session {
+            on_session();
+        }
         self.replaced.push((
             pane_id.into(),
             label.into(),
@@ -294,6 +297,9 @@ impl DispatchHost for FakeHost {
         worktree: &Path,
         command: &[String],
     ) -> Result<String, String> {
+        if let Some(on_session) = &mut self.on_session {
+            on_session();
+        }
         self.added.push((
             anchor.into(),
             label.into(),
@@ -494,9 +500,9 @@ impl DispatchHost for FakeHost {
         self.retry_waits += 1;
     }
 
-    fn close_task_workspace(&mut self, workspace_id: &str, number: u64) -> Result<(), String> {
-        self.closed_task_ids.push((workspace_id.into(), number));
-        self.close_workspace(workspace_id)
+    fn close_task_workspace(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
+        self.closed_task_ids.push((record.session.clone(), number));
+        self.close_workspace(&record.session)
     }
 
     fn close_workspace(&mut self, workspace_id: &str) -> Result<(), String> {

@@ -171,7 +171,7 @@ impl SystemDispatchHost {
             true => agent_prefix_of_branch(&record.branch),
             false => None,
         };
-        match self.find_agent_impl(&record.session, agent.as_deref()) {
+        match self.find_agent_impl(record, agent.as_deref()) {
             Ok(found) => found.agent != PaneAgent::Absent,
             Err(RootPaneError::WorkspaceGone(_)) => false,
             Err(RootPaneError::Failed(_)) => true,

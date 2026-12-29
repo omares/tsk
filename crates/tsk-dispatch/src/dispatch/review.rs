@@ -14,7 +14,7 @@ use crate::domain::{AgentHost, BlockOn, Dispatch, DomainState, HumanStatus, Task
 
 use super::{
     launcher::{launcher_command, launcher_key, powershell_launch_line, sh_launch_line},
-    naming::{agent_name, rendered_artifacts, rendered_steps},
+    naming::{agent_name, rendered_artifacts, rendered_steps, short_hash_hex},
     route::{other_host, owned_elsewhere},
     system::git::normalize_windows_path,
     AgentNaming, DispatchError, DispatchHost, HostKind, HostPlatform, RootPaneError,
@@ -51,15 +51,6 @@ pub fn review_label(number: u64, reviewer: &str) -> String {
     let head = format!("review-t{number}_");
     let keep = MAX.saturating_sub(head.len()).min(hash.len());
     format!("{head}{}", &hash[..keep])
-}
-
-pub(super) fn short_hash_hex(input: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in input.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    format!("{:06x}", hash & 0x00ff_ffff)
 }
 
 /// Whether `label` has the shape [`review_label`] produces: `review-t<digits>-<non-empty>`,
@@ -516,7 +507,7 @@ pub fn launch_reviewer_with_host(
     // Snapshot pending state BEFORE inspecting the pane to seal the TOCTOU window where the
     // launcher deletes itself and starts the agent while `labelled_review_pane` runs.
     let pending_before = host.launcher_pending(&launcher_key);
-    let existing = host.labelled_review_pane(&eligible.record.session, &label)?;
+    let existing = host.labelled_review_pane(&eligible.record, &label)?;
     match existing {
         Some(ReviewPane {
             state: ReviewPaneState::Busy,

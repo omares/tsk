@@ -264,12 +264,26 @@ impl DispatchNames {
     }
 }
 
+/// The low 24 bits of the FNV-1a hash of `input`, in six hex digits.
+pub(super) fn short_hash_hex(input: &str) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in input.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    format!("{:06x}", hash & 0x00ff_ffff)
+}
+
 /// How the name of the agent on `branch` starts ([`agent_name`]), `None` for a branch that no
 /// dispatch named ([`DispatchNames::branch`]).
 pub(super) fn agent_prefix_of_branch(branch: &str) -> Option<String> {
+    task_of_branch(branch).map(|number| format!("t{number}-"))
+}
+
+/// The number of the task that a dispatch named `branch` for.
+pub(super) fn task_of_branch(branch: &str) -> Option<u64> {
     let number = branch.strip_prefix("tsk/t")?.split('-').next()?;
-    let number: u64 = number.parse().ok()?;
-    Some(format!("t{number}-"))
+    number.parse().ok()
 }
 
 /// Label for a dispatch whose branch already exists (a cleaned record recreated by `--again`).

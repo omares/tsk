@@ -50,6 +50,7 @@ impl Shared {
         shared.runs("block:other", "claude");
         shared.runs("block:b", "claude");
         shared.holds(&[("block:b", AGENT)]);
+        shared.sessions(&["session:stub"]);
         shared
     }
 
@@ -71,8 +72,27 @@ impl Shared {
         self.state.get(self.id).unwrap().dispatch.clone().unwrap()
     }
 
+    fn sessions(&self, ids: &[&str]) {
+        let ids: Vec<_> = ids
+            .iter()
+            .map(|id| serde_json::json!({"session_id": id}))
+            .collect();
+        let sessions = serde_json::json!({ "sessions": ids }).to_string();
+        fs::write(self.root.join("sessions.json"), sessions).expect("sessions");
+    }
+
+    fn worktree(&self) -> PathBuf {
+        PathBuf::from(self.record().worktree)
+    }
+
+    fn clean(&mut self) -> Result<CleanupResult, CleanupError> {
+        self.clear_log();
+        clean_with_host(&mut self.state, self.id, HostKind::Rex, &mut self.host)
+    }
+
     /// Every pane moved to `session:there`.
     fn move_away(&self) {
+        self.sessions(&["session:stub", "session:there"]);
         fs::write(self.root.join("away"), "session:stub").expect("away");
         self.resolves("session:there");
     }
@@ -139,6 +159,23 @@ impl Shared {
             shares_tab,
             undo: None,
         }
+    }
+
+    /// `block` runs an agent, and Rex sees only the `login` it was started under, as on macOS. The
+    /// agent reported to resume in `cwd`, if it did.
+    fn works_unseen(&self, block: &str, cwd: Option<&Path>) {
+        self.runs(block, "claude");
+        let process = r#"{"foreground":{"pid":5,"name":"login"},"child":{"pid":5,"name":"login"}}"#;
+        fs::write(self.root.join(format!("process-{block}.json")), process).expect("process");
+        let records: Vec<_> = cwd
+            .iter()
+            .map(|cwd| serde_json::json!({"cwd": cwd}))
+            .collect();
+        fs::write(
+            self.root.join(format!("resume-{block}.json")),
+            serde_json::json!({ "records": records }).to_string(),
+        )
+        .expect("resume");
     }
 
     /// `block` runs an agent in `cwd`.
@@ -221,7 +258,8 @@ fn a_neighbour_of_a_recorded_pane_is_never_its_agent() {
     assert!(is_gone(&shared.route().0));
     assert_eq!(diff_names(&mut shared), None);
     assert!(!rex_log(&shared.root).contains("-b block:other"));
-    let find = |shared: &mut Shared, agent| shared.host.find_agent(PANE, agent);
+    let record = shared.record();
+    let find = |shared: &mut Shared, agent| shared.host.find_agent(&record, agent);
     let gone = find(&mut shared, None);
     assert!(
         matches!(gone, Err(RootPaneError::WorkspaceGone(_))),
@@ -240,12 +278,33 @@ fn a_neighbour_of_a_recorded_pane_is_never_its_agent() {
     shared.runs("block:b", "-zsh");
     assert!(is_gone(&shared.route().0));
 
-    // A pane with the task's own label in that tab is the agent.
-    shared.runs("block:c", "claude");
+    // A pane with the task's own label in that tab is the agent, when it runs in the worktree.
     shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
-    let (_, check) = shared.route();
+    let worktree = shared.worktree();
+    let in_worktree: [&dyn Fn(&Shared); 2] =
+        [&|shared| shared.works_in("block:c", &worktree), &|shared| {
+            shared.works_unseen("block:c", Some(&worktree))
+        }];
+    for works in in_worktree {
+        works(&shared);
+        let (_, check) = shared.route();
+        assert!(
+            matches!(&check, AgentCheck::Running { pane, .. } if pane == SPLIT),
+            "{check:?}"
+        );
+    }
+    // Another board's task has the same number, and its agent works somewhere else.
+    let elsewhere = shared.root.clone();
+    shared.works_in("block:c", &elsewhere);
+    assert!(is_gone(&shared.route().0));
+    shared.works_unseen("block:c", Some(&elsewhere));
+    assert!(is_gone(&shared.route().0));
+    // Where it works is not known: it may be the agent.
+    shared.works_unseen("block:c", None);
+    let (route, check) = shared.route();
+    assert_eq!(route, StartRoute::Plain);
     assert!(
-        matches!(&check, AgentCheck::Running { pane, .. } if pane == SPLIT),
+        matches!(&check, AgentCheck::Unreachable { reason } if reason.contains("cannot tell")),
         "{check:?}"
     );
     // Labelled for the task itself, the recorded one is.
@@ -285,19 +344,17 @@ fn cleaning_a_recorded_pane_leaves_its_tab_and_every_neighbour() {
         ("block:r10", "review-t10-strict"),
         ("block:mine", "dev server"),
     ]);
-    let worktree = PathBuf::from(shared.record().worktree);
-    let clean = |shared: &mut Shared| {
-        shared.clear_log();
-        let (id, host) = (shared.id, &mut shared.host);
-        clean_with_host(&mut shared.state, id, HostKind::Rex, host)
-    };
+    let worktree = shared.worktree();
+    shared.works_in("block:r1", &worktree);
 
     fs::write(shared.root.join("close-fails"), "").expect("marker");
-    clean(&mut shared).expect_err("a pane that stays open keeps the worktree");
+    shared
+        .clean()
+        .expect_err("a pane that stays open keeps the worktree");
     assert!(worktree.exists());
     fs::remove_file(shared.root.join("close-fails")).expect("marker");
 
-    let result = clean(&mut shared).expect("clean");
+    let result = shared.clean().expect("clean");
     assert_eq!(result.workspace, WorkspaceCleanup::Removed);
     // The recorded pane goes last: without it nothing leads to the reviewer's.
     assert_eq!(shared.closed(), ["block:r1", "block:b"]);
@@ -307,12 +364,21 @@ fn cleaning_a_recorded_pane_leaves_its_tab_and_every_neighbour() {
 #[test]
 fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
     let shared = Shared::new("pane-close-moves");
-    fs::write(shared.root.join("close-moves"), "").expect("marker");
+    fs::write(shared.root.join("close-moves"), "session:stub").expect("marker");
     shared.clear_log();
+    shared.resolves("session:there");
     rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
     assert_eq!(shared.closed(), ["block:b", "block:b"]);
+    let log = rex_log(&shared.root);
+    let sessions: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("block.close"))
+        .map(|line| line.contains("\"session_id\":\"session:there\""))
+        .collect();
+    assert_eq!(sessions, [false, true], "{log}");
 
     // Already closed is closed.
+    let shared = Shared::new("pane-closed");
     shared.holds(&[]);
     shared.clear_log();
     rex::close_workspace(&shared.root.join("rex"), PANE).expect("closed");
@@ -323,9 +389,140 @@ fn a_recorded_pane_that_moves_while_it_closes_is_closed_where_it_went() {
 fn the_agents_new_pane_beside_a_recorded_one_is_closed_with_it() {
     let shared = Shared::new("pane-close-both");
     shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
-    shared.clear_log();
-    rex::close_task_workspace(&shared.root.join("rex"), PANE, 1).expect("closed");
+    let close = || {
+        shared.clear_log();
+        let program = shared.root.join("rex");
+        rex::close_task_workspace(&program, PANE, 1, &shared.worktree())
+    };
+    shared.works_in("block:c", &shared.worktree());
+    close().expect("closed");
     assert_eq!(shared.closed(), ["block:c", "block:b"]);
+    shared.works_in("block:c", &shared.root);
+    close().expect("closed");
+    assert_eq!(shared.closed(), ["block:b"], "another board's stays");
+}
+
+/// Nothing leads from a pane that was closed by hand to the reviewer beside it.
+#[test]
+fn a_reviewer_that_outlived_the_recorded_pane_is_closed_before_its_worktree_goes() {
+    let mut shared = Shared::new("pane-orphan");
+    let worktree = shared.worktree();
+    shared.holds(&[
+        ("block:theirs", "review-t1-strict"),
+        ("block:r1", "review-t1-strict"),
+        ("block:r9", "review-t9-strict"),
+    ]);
+    shared.works_in("block:theirs", &shared.root);
+    shared.works_in("block:r9", &worktree);
+
+    // One that may run there keeps the worktree.
+    shared.works_unseen("block:r1", None);
+    let refused = shared.clean().expect_err("unsure").reason();
+    assert!(
+        refused.contains("cannot tell whether review-t1-strict in rex pane"),
+        "{refused}"
+    );
+    assert!(shared.closed().is_empty());
+    assert!(worktree.exists());
+
+    shared.works_unseen("block:r1", Some(&worktree));
+    let result = shared.clean().expect("clean");
+    assert_eq!(result.workspace, WorkspaceCleanup::Removed);
+    assert_eq!(shared.closed(), ["block:r1"]);
+    assert!(!worktree.exists());
+}
+
+/// The worktree was deleted by hand too, and its path resolves no more.
+#[test]
+fn a_reviewer_that_outlived_its_worktree_is_closed() {
+    let mut shared = Shared::new("pane-orphan-gone");
+    let worktree = shared.worktree();
+    shared.holds(&[("block:r1", "review-t1-strict")]);
+    shared.works_in("block:r1", &worktree.canonicalize().expect("worktree"));
+    fs::remove_dir_all(&worktree).expect("remove");
+    let result = shared.clean().expect("clean");
+    assert_eq!(result.worktree, WorktreeCleanup::Missing);
+    assert_eq!(shared.closed(), ["block:r1"]);
+}
+
+#[test]
+fn a_relaunch_closes_the_reviewer_its_new_tab_would_not_lead_to() {
+    let mut shared = Shared::new("pane-orphan-relaunch");
+    shared.holds(&[("block:r1", "review-t1-strict")]);
+    shared.works_unseen("block:r1", None);
+    let refused = shared.relaunch().expect_err("unsure").to_string();
+    assert!(refused.contains("cannot tell"), "{refused}");
+    assert!(!rex_log(&shared.root).contains("new_window"));
+
+    shared.works_in("block:r1", &shared.worktree());
+    let result = shared.relaunch().expect("relaunch");
+    assert_eq!(result.record.session, "session:stub/window:w");
+    assert_eq!(shared.closed(), ["block:r1"]);
+    let log = rex_log(&shared.root);
+    assert!(
+        log.find("block.close") < log.find("session.new_window"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_reviewer_of_another_board_in_the_shared_tab_is_not_this_tasks() {
+    let shared = Shared::new("pane-review-theirs");
+    let find = || {
+        let (program, worktree) = (shared.root.join("rex"), shared.worktree());
+        rex::review_block(&program, PANE, "review-t1-strict", &worktree).expect("read")
+    };
+    shared.holds(&[
+        ("block:b", AGENT),
+        ("block:theirs", "review-t1-strict"),
+        ("block:r1", "review-t1-strict"),
+    ]);
+    shared.works_in("block:theirs", &shared.root);
+    shared.works_in("block:r1", &shared.worktree());
+    let found = find().expect("this task's");
+    assert_eq!(found.pane_id, "session:stub/block:r1");
+    shared.holds(&[("block:b", AGENT), ("block:theirs", "review-t1-strict")]);
+    assert_eq!(find(), None);
+}
+
+/// A launch whose record could not be saved closes the pane it opened, not the tab around it.
+#[test]
+fn a_launch_into_a_shared_tab_is_taken_back_with_its_pane_only() {
+    let mut shared = Shared::new("pane-undo");
+    let project = shared.root.join("repo");
+    let record = shared.record();
+    let worktree = shared.worktree();
+    shared
+        .host
+        .adopt_launch(&record.session, &project, &worktree);
+    let undo = LaunchUndo {
+        project,
+        created: super::super::launch::Created::Worktree { branch_from: None },
+        resumed: false,
+    };
+    shared.clear_log();
+    assert_eq!(undo_launch(&mut shared.host, &record, &undo), None);
+    assert_eq!(shared.closed(), ["block:b"]);
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn a_new_tab_opens_near_a_recorded_pane_only_once_that_is_gone() {
+    let shared = Shared::new("pane-near");
+    let here = rex::RexHere {
+        block: None,
+        session: Some("session:here".into()),
+    };
+    let near = || rex::tab_session(&shared.root.join("rex"), Some(PANE), &here);
+    let refused = near().expect_err("open");
+    assert!(
+        refused.contains("rex pane session:stub/block:b is still open"),
+        "{refused}"
+    );
+    shared.holds(&[]);
+    assert_eq!(near().as_deref(), Ok("session:stub"));
+    fs::write(shared.root.join("gone"), "").expect("gone");
+    assert_eq!(near().as_deref(), Ok("session:here"));
 }
 
 #[test]
@@ -364,7 +561,7 @@ fn a_relaunch_records_the_pane_its_agent_runs_in() {
     // A shell a restart left is typed into, also in the pane that took the recorded one's place.
     let mut shared = Shared::new("pane-type");
     shared.holds(&[("block:b", "exited agent"), ("block:c", AGENT)]);
-    let worktree = PathBuf::from(shared.record().worktree);
+    let worktree = shared.worktree();
     rex_reports(&shared.root, &[], "-zsh", Some(&worktree));
     assert_eq!(shared.relaunch().expect("relaunch").record.session, SPLIT);
     let log = rex_log(&shared.root);
@@ -383,17 +580,15 @@ fn a_relaunch_records_the_pane_its_agent_runs_in() {
 #[test]
 fn an_interrupted_launch_into_a_shared_tab_is_picked_up_as_its_pane() {
     let mut shared = Shared::new("pane-interrupted");
-    fs::write(
-        shared.root.join("sessions.json"),
-        r#"{"sessions":[{"session_id":"session:stub"}]}"#,
-    )
-    .expect("sessions");
     let worktree = PathBuf::from(shared.record().worktree);
     shared.works_in("block:b", &worktree);
     let pending = rex::pending_id(&worktree);
 
     let note = shared.note(&pending, true, None);
     assert_eq!(shared.host.launched_session(&note), Ok(Some(PANE.into())));
+    shared.works_unseen("block:b", Some(&worktree));
+    assert_eq!(shared.host.launched_session(&note), Ok(Some(PANE.into())));
+    shared.works_in("block:b", &worktree);
     let own_tab = shared.note(&pending, false, None);
     assert_eq!(
         shared.host.launched_session(&own_tab),

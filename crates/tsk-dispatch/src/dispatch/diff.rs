@@ -244,7 +244,7 @@ fn agent_pane(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<Str
         return None;
     }
     let expected = agent_name(request.number, assignee);
-    let found = host.find_agent(&record.session, Some(&expected)).ok()?;
+    let found = host.find_agent(record, Some(&expected)).ok()?;
     let herdr = record.host == AgentHost::Herdr;
     let is_it = match &found.agent {
         PaneAgent::Present { name: Some(name) } => *name == expected,

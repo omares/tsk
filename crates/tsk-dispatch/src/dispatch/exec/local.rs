@@ -146,7 +146,7 @@ impl<H: DispatchHost> EnvironmentExecutor for LocalExecutor<'_, H> {
         record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
-        self.host.find_agent(&record.session, agent)
+        self.host.find_agent(record, agent)
     }
 
     fn deliver(&mut self, message: &AgentMessage) -> Delivery {
@@ -246,7 +246,7 @@ impl<H: DispatchHost> EnvironmentExecutor for LocalExecutor<'_, H> {
     }
 
     fn close_workspace(&mut self, record: &Dispatch, number: u64) -> Result<(), String> {
-        self.host.close_task_workspace(&record.session, number)
+        self.host.close_task_workspace(record, number)
     }
 
     fn probe_pr(&mut self, project: &Path, record: &Dispatch) -> PrProbeResult {

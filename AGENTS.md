@@ -738,11 +738,17 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   `REX_BLOCK` wins over `REX_SESSION`, resolved to a session only when a tab opens.
 - A Rex record names a tab (`session:…/window:…`), or one pane of a tab the agent shares
   (`session:…/block:…`, `rex::Place::Pane`). Of a shared tab only that pane is the agent's, or one
-  labelled for the task there once the recorded one is not. A neighbour is never asked what it runs.
-- A recorded pane is closed with `block.close`, after the task's reviewer panes in its tab, and
-  never with the tab. A relaunch into a new pane records that one (`rex::record_id`): the old one is
-  closed, and nothing leads from it to the agent. So launchers are named by `launcher_key`, not by
-  the session.
+  labelled for the task that runs in its worktree once the recorded one is not. A neighbour under
+  any other label is never asked what it runs.
+- Labels carry a task number, and two boards may share a tab: beside a recorded pane, one counts or
+  is closed only when it runs in the record's worktree (`rex::runs_where`). On macOS Rex shows only
+  `login` of an agent, so its resume record tells. One that says nothing refuses.
+- A recorded pane is closed with `block.close`, after the task's reviewer panes, and never with the
+  tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
+  a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`).
+- A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
+  to the agent. It closes one whose agent exited (`Reuse::Replace`), and leaves one that lost its
+  label (`Reuse::Add`). So launchers are named by `launcher_key`, not by the session.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

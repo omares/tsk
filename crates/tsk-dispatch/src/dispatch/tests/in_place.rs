@@ -345,6 +345,12 @@ fn a_done_task_in_a_shared_tab_holds_the_folder_only_with_its_own_agent() {
     rex_block_runs(&folder.root, "block:b", "");
     let exited = ("block:b", "exited agent", "window:w");
     let agent = ("block:c", "t1-implementer", "window:w");
+    let process = serde_json::json!({"foreground": {"name": "claude", "cwd": folder.project}});
+    fs::write(
+        folder.root.join("process-block:c.json"),
+        process.to_string(),
+    )
+    .expect("process");
     rex_layout(&folder.root, &["window:w"], &[neighbour, exited, agent]);
     let refused = folder.dispatch(second, false).expect_err("agent runs");
     assert!(refused.contains("the agent of T1 still runs"), "{refused}");
@@ -365,6 +371,11 @@ fn cleaning_a_relaunched_pane_in_the_folder_leaves_no_launcher() {
     };
     folder.state.record_dispatch(first, record).expect("record");
     folder.save();
+    fs::write(
+        folder.root.join("sessions.json"),
+        r#"{"sessions":[{"session_id":"session:stub"}]}"#,
+    )
+    .expect("sessions");
     rex_block_runs(&folder.root, "block:b", "");
     let launchers = |folder: &Folder| {
         let files = fs::read_dir(folder.root.join("state/launchers")).expect("launchers");

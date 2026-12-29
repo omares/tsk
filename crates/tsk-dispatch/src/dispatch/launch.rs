@@ -679,6 +679,8 @@ pub(super) fn launch_here(
                 )
             } else {
                 // The workspace was closed but the worktree is kept: open a new workspace on it.
+                host.close_left_reviewers(existing, number)
+                    .map_err(DispatchError::Host)?;
                 let label = workspace_label(number, &task.title);
                 let folder = Path::new(&existing.worktree);
                 let (reopened, made) = match in_folder {
@@ -800,7 +802,7 @@ pub(super) fn launch_here(
     // is given its time from then on.
     let tabs_before = match made {
         // A new pane there is one to find again when the record names only the old one.
-        Created::Nothing if !rex::names_pane(&workspace_id) => None,
+        Created::Nothing if pane_use == PaneUse::Type || !rex::names_pane(&workspace_id) => None,
         // Only an interrupted launch needs the answer: without one this launch goes on.
         _ => host.tabs_named(&agent).ok(),
     };
