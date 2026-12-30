@@ -256,7 +256,8 @@ pub fn replace_block(
             blocks
                 .iter()
                 .find(|entry| entry.get("block_id").and_then(Value::as_str) == Some(block))
-                .and_then(full_label_of)
+                // The whole label, to put back as it was.
+                .and_then(|entry| entry.get("label").and_then(Value::as_str))
                 .map(str::to_string)
         })
         .ok_or_else(|| format!("rex block {pane} not found"))?;
@@ -1272,11 +1273,7 @@ fn session_blocks(program: &Path, session: &str) -> Result<Option<Vec<Value>>, S
 /// The label of `block` as the lookups compare it: an agent's without its job, which changes with
 /// the task's title.
 fn label_of(block: &Value) -> Option<&str> {
-    full_label_of(block).map(agent_in)
-}
-
-fn full_label_of(block: &Value) -> Option<&str> {
-    block.get("label").and_then(Value::as_str)
+    block.get("label").and_then(Value::as_str).map(agent_in)
 }
 
 /// The agent name in `label`, which may go on with the agent's job. Any other label as it is.
