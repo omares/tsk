@@ -187,10 +187,11 @@ Status never changes on its own when steps are ticked or an agent stops. The one
 
 Each row carries a dim label after its title: `#thread · project`, or `desk` for a desk task. The label leaves out what the view already says, such as a project board's own project. Titles and labels wrap and are never cut.
 
-A row that waits leads its label with why:
+A row that waits, or that nobody works on, leads its label with why:
 
 | Lead | Means |
 | --- | --- |
+| `no assignee` | Started, but no agent is on it. Shown when at least one [agent profile](/docs/storage/#configuration) exists |
 | `waiting on T12`, `waiting on @pi` | Blocked on another task, an agent, or something else |
 | `@pi reviewing` | In review with someone else |
 | `after T202, T205` | Ready or open, waiting on unfinished [prerequisites](#after) |

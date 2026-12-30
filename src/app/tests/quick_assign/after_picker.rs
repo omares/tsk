@@ -40,7 +40,7 @@ fn a_done_on_the_board_starts_the_ready_task_it_released_and_undo_reverts_both()
     );
     assert_eq!(
         model.message(),
-        Some(format!("T{second} started · T{first} done").as_str())
+        Some(format!("T{second} started · no launch: no assignee · T{first} done").as_str())
     );
     let trail = crate::activity::paper_trail(disk.get(ids[1]).expect("task"));
     assert_eq!(trail[0].text, format!("started · after T{first}"));
@@ -192,7 +192,7 @@ fn a_done_releases_against_a_prerequisite_another_writer_completed() {
     assert_eq!(status_of(&disk, ids[2]), HumanStatus::Started);
     assert_eq!(
         model.message(),
-        Some(format!("T{third} started · T{first} done").as_str())
+        Some(format!("T{third} started · no launch: no assignee · T{first} done").as_str())
     );
 }
 
@@ -666,7 +666,7 @@ fn the_cleanup_card_starts_what_its_done_released() {
     assert_eq!(status_of(&disk, ids[1]), HumanStatus::Started);
     assert_eq!(
         model.message(),
-        Some(format!("done T{first} · worktree kept · T{second} started · T{first} done").as_str())
+        Some(format!("done T{first} · worktree kept · T{second} started · no launch: no assignee · T{first} done").as_str())
     );
 }
 

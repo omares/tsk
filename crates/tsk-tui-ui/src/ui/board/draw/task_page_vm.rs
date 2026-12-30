@@ -240,7 +240,7 @@ pub(super) fn build_task_page_overlay<'a>(
             (capture_form || (form.is_task() && form.editing)).then(|| "assignee".to_string())
         })
         .or_else(|| {
-            (bound_task.is_some_and(|task| !task.is_notice()) && !model.agent_names.is_empty())
+            (bound_task.is_some_and(|task| !task.is_notice()) && model.has_agent_profiles())
                 .then(|| "+ assign".to_string())
         });
     let meta_assignee_x = assignee_segment.as_ref().map(|_| 0);

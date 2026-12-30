@@ -106,6 +106,7 @@ pub use review::{
 pub use route::{
     ask_after_agent, launch_unavailable, no_launch_message, other_host, owned_elsewhere,
     start_route, start_route_checked, AgentCheck, StartRoute, NO_LAUNCH_DESK, NO_LAUNCH_NO_HOST,
+    NO_LAUNCH_UNASSIGNED,
 };
 pub use seam::{
     CreatedWorktree, DispatchHost, FoundAgent, HostPlatform, OpenSessionError, PaneAgent,

@@ -1,6 +1,8 @@
+use crate::agents::AgentProfiles;
 use crate::dispatch::{self, DispatchHost, HostKind};
 use crate::domain::{DomainState, HumanStatus};
 use crate::save_recovery::SaveRecovery;
+use crate::store::TaskStore;
 use crate::ui::board::{BoardModel, CleanupCheckFor};
 use crate::ui::input::BoardIntent;
 use std::io;
@@ -11,7 +13,7 @@ use crate::app::cleanup::{
     adopt_merge_method, close_converged_workspace, offer_cleanup_prompt_for, CleanupOffer,
     CLEANUP_BUSY,
 };
-use crate::app::dispatch_flow::bulk::open_bulk_start_card;
+use crate::app::dispatch_flow::bulk::{open_bulk_dispatch_card, open_bulk_start_card};
 use crate::app::dispatch_flow::elsewhere;
 use crate::app::dispatch_flow::{
     report_released, run_board_dispatch, save_releasing, start_plain_and_save,
@@ -49,16 +51,153 @@ pub(in crate::app) fn start_assigns_a_launch(task: &crate::domain::Task) -> bool
         && !task.archived
 }
 
-/// Why a start of `task` launches nothing although it is assigned and never dispatched:
-/// outside Herdr, or a desk task. Such a start is plain and says why.
+/// Why a start of `task` launches nothing: nobody is assigned, or it is assigned and never
+/// dispatched, but outside Herdr or on the desk. Such a start is plain and says why.
 pub(in crate::app) fn start_no_launch(
     domain: &DomainState,
     task: &crate::domain::Task,
     host_kind: HostKind,
 ) -> Option<&'static str> {
+    if starts_unassigned(task) {
+        return Some(dispatch::NO_LAUNCH_UNASSIGNED);
+    }
     start_assigns_a_launch(task)
         .then(|| dispatch::launch_unavailable(domain, task, host_kind))
         .flatten()
+}
+
+/// Nobody is assigned, not done, not archived: a start that leaves the task without an agent.
+fn starts_unassigned(task: &crate::domain::Task) -> bool {
+    task.is_unattended() && task.status != HumanStatus::Done && !task.archived
+}
+
+/// The tasks a start is about to move that nobody is assigned to, so nothing launches.
+pub(in crate::app) fn unassigned_starts(
+    domain: &DomainState,
+    model: &BoardModel,
+    any_status: bool,
+) -> Vec<uuid::Uuid> {
+    model
+        .verb_target_ids()
+        .into_iter()
+        .filter(|id| {
+            domain
+                .get(*id)
+                .is_some_and(|task| start_moves(task, any_status) && starts_unassigned(task))
+        })
+        .collect()
+}
+
+/// Say on the status row that the `unassigned` tasks just started launched nothing (`bulk`: a
+/// marked set), after what the start `said` itself.
+pub(in crate::app) fn say_nothing_launched(
+    domain: &DomainState,
+    model: &mut BoardModel,
+    unassigned: &[uuid::Uuid],
+    bulk: bool,
+    said: Option<String>,
+) {
+    let rows: Vec<(String, &'static str)> = unassigned
+        .iter()
+        .filter_map(|id| domain.get(*id))
+        .filter(|task| task.status == HumanStatus::Started)
+        .filter_map(|task| Some((task.board_identifier()?, dispatch::NO_LAUNCH_UNASSIGNED)))
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let message = if bulk {
+        no_launch_rows_message(&rows)
+    } else {
+        Some(dispatch::no_launch_message(dispatch::NO_LAUNCH_UNASSIGNED))
+    };
+    if let Some(message) = message {
+        model.set_message(match said {
+            Some(said) => format!("{said} · {message}"),
+            None => message,
+        });
+    }
+}
+
+/// Every started task no agent was launched for, with the agent it is assigned to: compared
+/// before and after a change by [`newly_assigned`].
+pub(in crate::app) fn started_without_agent(
+    domain: &DomainState,
+) -> Vec<(uuid::Uuid, Option<String>)> {
+    domain
+        .tasks()
+        .iter()
+        .filter(|task| {
+            task.status == HumanStatus::Started
+                && task.dispatch.is_none()
+                && !task.archived
+                && !task.soft_deleted
+        })
+        .map(|task| (task.id, task.agent_assignee().map(str::to_string)))
+        .collect()
+}
+
+/// The tasks of `before` that are assigned to another agent now.
+pub(in crate::app) fn newly_assigned(
+    before: &[(uuid::Uuid, Option<String>)],
+    domain: &DomainState,
+) -> Vec<uuid::Uuid> {
+    started_without_agent(domain)
+        .into_iter()
+        .filter(|(id, agent)| {
+            agent.is_some()
+                && before
+                    .iter()
+                    .any(|(earlier, assigned)| earlier == id && assigned != agent)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Offer to launch the agents of `assigned`, tasks that were started before they had one: no
+/// start comes any more that would. The bulk start card asks; `esc` leaves them as they are.
+/// Tasks that cannot launch are left out, and without any there is no card.
+pub(in crate::app) fn offer_launch(
+    store: &TaskStore,
+    domain: &DomainState,
+    model: &mut BoardModel,
+    assigned: Vec<uuid::Uuid>,
+    host_kind: HostKind,
+    host: &mut impl DispatchHost,
+) {
+    if assigned.is_empty()
+        || model.bulk_dispatch_running()
+        || dispatch::ensure_platform_supported().is_err()
+    {
+        return;
+    }
+    let Ok(profiles) = AgentProfiles::load(store.path()) else {
+        return;
+    };
+    let launching: Vec<uuid::Uuid> = assigned
+        .into_iter()
+        .filter(|id| {
+            domain
+                .get(*id)
+                .is_some_and(|task| start_launches(domain, task, host_kind))
+                && dispatch::check_task(domain, *id, &profiles, host_kind).is_ok()
+        })
+        .collect();
+    if launching.is_empty() {
+        return;
+    }
+    open_bulk_dispatch_card(
+        domain,
+        model,
+        launching,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        true,
+        &profiles,
+        host_kind,
+        host,
+    );
 }
 
 /// `started · no launch: <reason> (T3, T4)` for the rows of a set that could not launch,
@@ -150,6 +289,13 @@ pub(in crate::app) fn route_board_start(
                     })
                 })
                 .collect::<Vec<_>>();
+            // Unassigned rows alone are the reducer's plain batch.
+            if no_launch
+                .iter()
+                .all(|(_, reason)| *reason == dispatch::NO_LAUNCH_UNASSIGNED)
+            {
+                return false;
+            }
             let Some(message) = no_launch_rows_message(&no_launch) else {
                 return false;
             };

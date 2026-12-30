@@ -597,7 +597,7 @@ fn status_started_reply_answers_the_block_and_starts_in_one_save() {
     assert_eq!(
         output.stdout,
         format!(
-            "replied T{human} as you Review task\nstatus T{human} started Review task\nnot sent: the task has no agent assignee\n"
+            "replied T{human} as you Review task\nstatus T{human} started Review task\nno launch: no assignee\nnot sent: the task has no agent assignee\n"
         )
     );
 

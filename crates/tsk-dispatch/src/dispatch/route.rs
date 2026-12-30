@@ -1,21 +1,22 @@
 //! Start routing and live agent checks before status changes or relaunches.
 
-use crate::domain::{AgentHost, Dispatch, DomainState, TargetEnv, Task, TaskScope};
+use crate::domain::{AgentHost, Dispatch, DomainState, TargetEnv, Task, TaskScope, OWNER};
 
 use super::{naming::agent_name, DispatchHost, FoundAgent, HostKind, PaneAgent, RootPaneError};
 
 /// What starting a task does, decided before any status change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartRoute {
-    /// A plain status change: the task is unassigned or assigned to a person, its agent is
-    /// still running, or the caller is that agent.
+    /// A plain status change: the task is assigned to a person, its agent is still running, or
+    /// an agent starts it for itself.
     Plain,
     /// Assigned and never dispatched: dispatch it, which starts it.
     Dispatch,
     /// Dispatched before, and the agent is gone: relaunch only when asked.
     AgentGone { assignee: String },
-    /// Assigned and never dispatched, but dispatch cannot work here: a plain start that says
-    /// why nothing launched ([`launch_unavailable`]).
+    /// A plain start that says why nothing launched: the task is unassigned
+    /// ([`NO_LAUNCH_UNASSIGNED`]), or assigned and never dispatched, but dispatch cannot work
+    /// here ([`launch_unavailable`]).
     NoLaunch { reason: &'static str },
 }
 
@@ -23,6 +24,8 @@ pub enum StartRoute {
 pub const NO_LAUNCH_NO_HOST: &str = "outside Herdr or Rex";
 /// The no-launch reason for a desk task.
 pub const NO_LAUNCH_DESK: &str = "desk task has no repository";
+/// The no-launch reason for a task nobody is assigned to.
+pub const NO_LAUNCH_UNASSIGNED: &str = "no assignee";
 
 /// Why `action` refuses on a dispatch `host` owns, run from another host.
 pub fn other_host(host: AgentHost, action: &str) -> String {
@@ -183,6 +186,11 @@ pub(super) fn route_without_host(
     host_kind: HostKind,
 ) -> KnownRoute {
     let plain = KnownRoute::Decided(StartRoute::Plain, AgentCheck::NotChecked);
+    // An agent that starts an unassigned task works on it itself.
+    if actor == OWNER && task.is_unattended() {
+        let reason = NO_LAUNCH_UNASSIGNED;
+        return KnownRoute::Decided(StartRoute::NoLaunch { reason }, AgentCheck::NotChecked);
+    }
     // Unassigned, or assigned to a person (you, or a named one): nothing to launch or ask.
     let Some(assignee) = task.agent_assignee() else {
         return plain;

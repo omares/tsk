@@ -353,6 +353,9 @@ pub struct QueueFrameModel<'a> {
     /// Name the assignee on the peek's closing line (the filter or `@name` View does not
     /// already say it). Grouping by assignee drops it per section.
     pub assignee_labels: bool,
+    /// Say `no assignee` on a started task that no agent works on: only where there is an agent
+    /// profile that could.
+    pub unassigned_labels: bool,
     /// `z`: rows paint without their `└─` message lines; a row that had one ends its label
     /// with [`HIDDEN_MESSAGE_MARKER`] instead.
     pub messages_hidden: bool,

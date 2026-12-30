@@ -99,7 +99,7 @@ When tsk stops in the middle of a launch, such as when its terminal closes, the 
 
 | Task | Start |
 | --- | --- |
-| Unassigned | Sets started |
+| Unassigned | Sets started; the status row says `no launch: no assignee` |
 | Assigned to you or a person | Sets started; never launches |
 | Assigned to an agent, never dispatched | Dispatches |
 | Dispatched, agent still running | Sets started |
@@ -109,6 +109,13 @@ When tsk stops in the middle of a launch, such as when its terminal closes, the 
 | Done or archived | Sets started; never launches |
 
 When the host cannot say whether the agent still runs, the start is plain and launches nothing. Outside Herdr or Rex the status row reads `started · no launch: outside Herdr or Rex`. Other refusals leave the task unstarted: an unknown agent, a base that cannot be resolved, or a Git, Herdr, or Rex failure.
+
+### Assign a started task
+
+Assigning an agent to a task that is already started, and was never dispatched, asks whether to launch it: `y` dispatches, `Esc` only keeps the assignment. A set of marked tasks gets one card.
+
+- The card stays away where nothing can launch: on the desk, or outside Herdr or Rex.
+- `tsk edit T12 --assignee claude` launches nothing. It prints the `tsk dispatch` command that does.
 
 ### Worktree or branch
 

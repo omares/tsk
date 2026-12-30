@@ -725,6 +725,8 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   through `dispatch::start_route`:
   - unassigned, a running agent, or the assignee's own start (`TSK_AGENT`) is a plain
     status change;
+  - an unassigned start by the owner says `no launch: no assignee` (`Task::is_unattended`). It is a
+    hint and never refuses;
   - uncertainty (the host cannot answer, outside Herdr or Rex) never launches;
   - a gone agent asks (board) or refuses `agent-gone` (CLI).
 

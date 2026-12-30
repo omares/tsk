@@ -8,7 +8,8 @@ use super::{
 };
 use crate::cli::home::HomeSession;
 use crate::cli::serve::rpc::view::ANOTHER_MACHINE;
-use crate::dispatch::{Released, ReleasedStart, LAUNCHES_ELSEWHERE};
+use crate::dispatch::{Released, ReleasedStart, LAUNCHES_ELSEWHERE, NO_LAUNCH_UNASSIGNED};
+use crate::domain::OWNER;
 
 fn load(context: &InvocationContext) -> Result<DomainState, StatusError> {
     context
@@ -30,13 +31,17 @@ fn released(home: &HomeSession) -> Vec<Released> {
     released.collect()
 }
 
-/// Whether a start on Home would launch the agent of `task`, which one from here does not.
-fn would_launch(task: &Task, actor: &str) -> bool {
-    let agent = task.agent_assignee();
-    task.status != HumanStatus::Started
-        && task.dispatch.is_none()
-        && !task.archived
-        && agent.is_some_and(|agent| agent != actor)
+/// Why a start of `task` from here launches nothing: nobody is assigned, or its agent is one that
+/// only Home launches.
+fn no_launch(task: &Task, actor: &str) -> Option<&'static str> {
+    if task.status == HumanStatus::Started || task.archived {
+        return None;
+    }
+    if actor == OWNER && task.status != HumanStatus::Done && task.is_unattended() {
+        return Some(NO_LAUNCH_UNASSIGNED);
+    }
+    let agent = task.agent_assignee().filter(|agent| *agent != actor);
+    (agent.is_some() && task.dispatch.is_none()).then_some(LAUNCHES_ELSEWHERE)
 }
 
 fn waits(state: &DomainState, task: &Task, flags: StartFlags) -> Result<(), StatusError> {
@@ -67,12 +72,14 @@ pub(super) fn started(
     if let Some(task) = task {
         waits(&state, task, flags)?;
     }
-    let launches = task.is_some_and(|task| would_launch(task, &context.actor));
+    let reason = task
+        .filter(|_| !flags.no_dispatch)
+        .and_then(|task| no_launch(task, &context.actor));
     let nothing = BlockFlags::default();
     let result = run(target, HumanStatus::Started, nothing, None, context)?;
-    Ok(match launches && !flags.no_dispatch {
-        true => StartOutcome::NoLaunch(result, LAUNCHES_ELSEWHERE),
-        false => StartOutcome::Status(result),
+    Ok(match reason {
+        Some(reason) => StartOutcome::NoLaunch(result, reason),
+        None => StartOutcome::Status(result),
     })
 }
 
@@ -85,15 +92,13 @@ pub(super) fn many(
 ) -> Result<ManyStatus, (StatusError, TaskAddress)> {
     let first = targets[0];
     let state = load(context).map_err(|error| (error, first))?;
-    let mut no_launch = Vec::new();
+    let mut not_launched = Vec::new();
     if status == HumanStatus::Started {
         for (task, target) in find_all(&state, targets)? {
             waits(&state, &task, flags).map_err(|error| (error, target))?;
-            if would_launch(&task, &context.actor) && !flags.no_dispatch {
-                no_launch.push((
-                    task.name().expect("found tasks have a name"),
-                    LAUNCHES_ELSEWHERE,
-                ));
+            let reason = no_launch(&task, &context.actor).filter(|_| !flags.no_dispatch);
+            if let Some(reason) = reason {
+                not_launched.push((task.name().expect("found tasks have a name"), reason));
             }
         }
     }
@@ -110,7 +115,7 @@ pub(super) fn many(
         results,
         released: released(home),
         delivered: Vec::new(),
-        no_launch,
+        no_launch: not_launched,
     })
 }
 
@@ -129,14 +134,18 @@ pub(super) fn started_reply(
         Ok(reply_and_start(state, target, text, &context.actor))
     });
     let (result, review, task) = changed.map_err(StatusError::Store)??;
-    let launches = task.dispatch.is_none() && task.agent_assignee().is_some();
+    let reason = match task.agent_assignee() {
+        Some(_) => task.dispatch.is_none().then_some(LAUNCHES_ELSEWHERE),
+        None if context.actor == OWNER && task.is_unattended() => Some(NO_LAUNCH_UNASSIGNED),
+        None => None,
+    };
     Ok((
         result,
         StartReply {
             by: context.actor.clone(),
             review,
             delivered: None,
-            no_launch: (launches && !flags.no_dispatch).then_some(LAUNCHES_ELSEWHERE),
+            no_launch: reason.filter(|_| !flags.no_dispatch),
             send: None,
         },
     ))

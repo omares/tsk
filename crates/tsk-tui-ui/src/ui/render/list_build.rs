@@ -3,6 +3,8 @@
 use ratatui_core::text::{Line, Span};
 use uuid::Uuid;
 
+use crate::dispatch::NO_LAUNCH_UNASSIGNED;
+use crate::domain::HumanStatus;
 use crate::ui::display_width;
 use crate::ui::queue::{GroupBy, QueueSection, SectionKind};
 use crate::ui::tier::TierGeometry;
@@ -65,13 +67,20 @@ pub(super) fn push_task_rows(
     );
     let assignee_label =
         model.assignee_labels && !(in_group && model.view.group == GroupBy::Assignee);
+    let unassigned = (assignee_label
+        && model.unassigned_labels
+        && task.status == HumanStatus::Started
+        && !task.archived
+        && task.is_unattended())
+    .then(|| NO_LAUNCH_UNASSIGNED.to_string());
     // The peek's closing line; only the peeked row paints one.
     let peek_meta = if detail_target == Some(task.id) {
         let peek = fit_row_meta(
             task.assignee
                 .as_deref()
                 .filter(|_| assignee_label)
-                .map(assignee_handle),
+                .map(assignee_handle)
+                .or_else(|| unassigned.clone()),
             task.base.as_deref().map(|name| format!("⎇ {name}")),
             row_artifact_label(task),
             Some(meta.clone()),
@@ -100,11 +109,14 @@ pub(super) fn push_task_rows(
         && detail_target != Some(task.id)
         && (live_text.is_some() || (rail && row_live_line(task, model.tasks, model.now).is_some()));
     let live_text = live_text.filter(|_| !model.messages_hidden);
-    // Where the row stands in a chain (`waiting on @pi`, `after T202`, `before T5`) leads
-    // its label, then step progress and the artifact count; the peek says the first two in its
-    // own lines, so the peek's footer keeps the plain label and the count.
+    // That nobody is on a started task, then where the row stands in a chain (`waiting on @pi`,
+    // `after T202`, `before T5`) leads its label, then step progress and the artifact count. The
+    // peek says the chain and the steps in its own lines, so its footer keeps the rest.
     let row_meta = fit_row_meta(
-        row_wait_label_linked(task, model.tasks, || build.links.before(task)),
+        joined_label(
+            unassigned,
+            row_wait_label_linked(task, model.tasks, || build.links.before(task)),
+        ),
         row_step_label(task),
         row_artifact_label(task),
         Some(meta.clone()),
@@ -258,6 +270,13 @@ pub(super) fn push_task_rows(
             });
         }
         *anchor_last_idx = Some(out.len() - 1);
+    }
+}
+
+fn joined_label(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} · {second}")),
+        (first, second) => first.or(second),
     }
 }
 

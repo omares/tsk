@@ -522,6 +522,13 @@ impl Task {
             .filter(|_| self.assignee_kind == AssigneeKind::Agent)
     }
 
+    /// Nobody is assigned and no dispatched agent may still be on it: started, it has no agent.
+    pub fn is_unattended(&self) -> bool {
+        self.assignee.is_none()
+            && !self.is_notice()
+            && self.dispatch.as_ref().is_none_or(|record| record.cleaned)
+    }
+
     fn set_assigned(&mut self, assignee: Option<Assignee>) {
         match assignee {
             Some(Assignee { name, kind }) => {

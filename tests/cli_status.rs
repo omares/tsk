@@ -80,7 +80,14 @@ fn status_sets_each_agent_status_and_repeat_is_idempotent() {
     for value in ["started", "blocked", "review", "ready", "open"] {
         let output = status(&dir, "T1", value);
         assert_eq!(output.code, 0, "{value}: {:?}", output.stderr);
-        assert_eq!(output.stdout, format!("status T1 {value} move me\n"));
+        let no_launch = match value {
+            "started" => "no launch: no assignee\n",
+            _ => "",
+        };
+        assert_eq!(
+            output.stdout,
+            format!("status T1 {value} move me\n{no_launch}")
+        );
         let (current, _) = loaded_status(&dir);
         assert_eq!(
             current,
@@ -112,7 +119,10 @@ fn status_start_is_an_alias_for_started() {
 
     let output = status(&dir, "T1", "start");
     assert_eq!(output.code, 0, "{:?}", output.stderr);
-    assert_eq!(output.stdout, "status T1 started move me\n");
+    assert_eq!(
+        output.stdout,
+        "status T1 started move me\nno launch: no assignee\n"
+    );
     assert_eq!(loaded_status(&dir).0, HumanStatus::Started);
 
     let again = status(&dir, "T1", "start");
