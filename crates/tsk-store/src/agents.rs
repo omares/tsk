@@ -66,7 +66,7 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   checkout = "branch"  where this agent works: "worktree" or "branch",
 #                        overriding `checkout` in `[project."<path>"]` and
 #                        `[dispatch]`
-#   placement = "split"  where this agent opens in Rex: "tab", "split", or
+#   placement = "split"  where this agent opens: "tab", "split", or
 #                        "minimized", overriding `placement` in
 #                        `[project."<path>"]` and `[dispatch]`
 #   [agent.<name>.env]   extra environment variables, as strings
@@ -239,11 +239,12 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #                  one agent at a time. `[project."<path>"]` and then
 #                  `[agent.<name>]` `checkout` override it, and a line
 #                  `!worktree` or `!branch` in a task's notes overrides all
-#   placement      where an agent opens in Rex. "tab" (the default): a new tab;
-#                  "split": a pane beside the one you dispatch from;
-#                  "minimized": a minimized floating pane in that tab.
+#   placement      where an agent opens. "tab" (the default): a new Rex tab or
+#                  Herdr workspace; "split": a pane beside the one you
+#                  dispatch from; "minimized": a minimized floating pane in
+#                  that Rex tab, and in Herdr the same as "tab".
 #                  `[project."<path>"]` and then `[agent.<name>]` `placement`
-#                  override it. Herdr always opens a workspace
+#                  override it
 #   prompt         replaces the default prompt for every dispatch; setting
 #                  it with `prompt_append` is an error
 #   prompt_append  added after the prompt for every dispatch, before project
@@ -472,16 +473,16 @@ fn parse_checkout(value: &str) -> Result<CheckoutMode, String> {
         .ok_or_else(|| format!("checkout {value:?} is not worktree or branch"))
 }
 
-/// Where a dispatched agent opens in Rex: the `placement` of `[dispatch]`, `[project."<path>"]` or
+/// Where a dispatched agent opens: the `placement` of `[dispatch]`, `[project."<path>"]` or
 /// `[agent.<name>]`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AgentPlacement {
-    /// In a tab of its own.
+    /// In a Rex tab or Herdr workspace of its own.
     #[default]
     Tab,
     /// In a pane beside the one tsk runs in.
     Split,
-    /// In a minimized floating pane of the tab tsk runs in.
+    /// In a minimized floating pane of the Rex tab tsk runs in. Herdr has none, and opens a workspace.
     Minimized,
 }
 

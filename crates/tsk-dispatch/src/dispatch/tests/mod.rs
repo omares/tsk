@@ -5,6 +5,8 @@ mod cleanup;
 mod diff;
 mod exec;
 mod focus;
+#[cfg(unix)]
+mod herdr_pane;
 mod herdr_restart;
 #[cfg(unix)]
 mod in_place;

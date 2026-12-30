@@ -263,16 +263,16 @@ pub fn open_diff_with_host(
     })
 }
 
-/// Whether `label` is one of a diff pane: `diff-t<digits>`.
-pub(super) fn is_diff_label(label: &str) -> bool {
-    label.strip_prefix("diff-t").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
+/// The digits of the label of a diff pane: `diff-t<digits>`.
+pub(super) fn diffed_task(label: &str) -> Option<&str> {
+    let number = label.strip_prefix("diff-t")?;
+    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then_some(number)
 }
 
 /// Whether `label` is one of a pane tsk opened beside an agent, which is never the agent's own.
 pub(super) fn is_side_pane_label(label: &str) -> bool {
-    is_diff_label(label) || super::review::is_review_label(label)
+    diffed_task(label).is_some() || super::review::is_review_label(label)
 }
 
 /// A script that runs the tool, on disk.

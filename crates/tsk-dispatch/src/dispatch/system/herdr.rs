@@ -7,8 +7,18 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::super::{
-    CreatedWorktree, PaneAgent, PaneAnchor, PromptError, RenameError, RootPaneError,
+    rex, CreatedWorktree, PaneAgent, PaneAnchor, PromptError, RenameError, RootPaneError,
 };
+
+/// Herdr's code for a workspace that is not there.
+pub(in crate::dispatch) const WORKSPACE_NOT_FOUND: &str = "workspace_not_found";
+
+/// Herdr's code for a pane without an agent.
+pub(in crate::dispatch) const AGENT_NOT_FOUND: &str = "agent_not_found";
+
+/// Herdr's code for a pane that is not there. Not yet confirmed on a real Herdr: should it have another
+/// name for this, a closed split pane refuses instead of reading as gone, which is the safe side.
+const PANE_NOT_FOUND: &str = "pane_not_found";
 
 pub(in crate::dispatch) fn herdr_error_code(stderr: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(stderr).ok()?;
@@ -16,6 +26,11 @@ pub(in crate::dispatch) fn herdr_error_code(stderr: &[u8]) -> Option<String> {
         .pointer("/error/code")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// Whether Herdr refused a call with the error `code`.
+pub(in crate::dispatch) fn herdr_refused_with(output: &Output, code: &str) -> bool {
+    !output.status.success() && herdr_error_code(&output.stderr).as_deref() == Some(code)
 }
 
 pub(in crate::dispatch) fn herdr_checkout_path(entry: &Value) -> Option<&str> {
@@ -85,9 +100,7 @@ pub(in crate::dispatch) fn herdr_pane_list(
         "herdr",
         HERDR_CALL_TIMEOUT,
     )?;
-    if !output.status.success()
-        && herdr_error_code(&output.stderr).as_deref() == Some("workspace_not_found")
-    {
+    if herdr_refused_with(&output, WORKSPACE_NOT_FOUND) {
         return Err(RootPaneError::WorkspaceGone(format!(
             "herdr workspace {workspace_id} not found"
         )));
@@ -96,14 +109,16 @@ pub(in crate::dispatch) fn herdr_pane_list(
 }
 
 /// The pane a `herdr pane list` answer gives the agent `agent`: the pane labelled with its
-/// name, else the workspace's root pane (a dispatch from before tsk labelled panes).
+/// name, or with the prefix `t<n>-` of it, else the workspace's root pane (a dispatch from before tsk
+/// labelled panes).
 pub(in crate::dispatch) fn herdr_agent_pane(list: &Value, agent: Option<&str>) -> Option<String> {
     herdr_agent_pane_labelled(list, agent).map(|(pane, _)| pane)
 }
 
 /// [`herdr_agent_pane`], with the label the list gives that pane (`None` for none or empty).
 /// The fallback skips reviewer and diff panes (`review-t<n>-<profile>`, `diff-t<n>`) so a closed
-/// builder pane never makes `start_route` or `dispatch again` take one for the builder.
+/// builder pane never makes `start_route` or `dispatch again` take one for the builder. It skips the
+/// panes of another task's agent too, which may have opened there as a split.
 pub(in crate::dispatch) fn herdr_agent_pane_labelled(
     list: &Value,
     agent: Option<&str>,
@@ -113,17 +128,33 @@ pub(in crate::dispatch) fn herdr_agent_pane_labelled(
         pane.get("label").and_then(Value::as_str)
     }
     let found = agent
-        .and_then(|agent| panes.iter().find(|pane| label(pane) == Some(agent)))
+        .and_then(|agent| {
+            let is_named = |label: &str| match agent.ends_with('-') {
+                true => label.starts_with(agent),
+                false => label == agent,
+            };
+            panes.iter().find(|pane| label(pane).is_some_and(is_named))
+        })
         .or_else(|| {
             panes
                 .iter()
-                .find(|pane| !label(pane).is_some_and(super::super::diff::is_side_pane_label))
+                .find(|pane| !label(pane).is_some_and(|label| is_not_builder(label, agent)))
         })?;
     let pane = found.get("pane_id")?.as_str()?.to_string();
     let label = label(found)
         .filter(|label| !label.is_empty())
         .map(str::to_string);
     Some((pane, label))
+}
+
+/// Whether a pane labelled `label` is a reviewer's or a diff's, or that of the agent of another task
+/// than the one `agent` is named for.
+fn is_not_builder(label: &str, agent: Option<&str>) -> bool {
+    let task = agent
+        .and_then(rex::split_agent_name)
+        .map(|(number, _)| number);
+    super::super::diff::is_side_pane_label(label)
+        || (task.is_some() && rex::agent_task(label).is_some_and(|other| Some(other) != task))
 }
 
 /// Find the pane in a `herdr pane list` answer labelled exactly `label`, returning
@@ -154,8 +185,8 @@ pub(in crate::dispatch) fn herdr_review_pane_entry(
 }
 
 /// Whether a `herdr pane list` answer contains at least one pane and every pane is labelled as
-/// a reviewer or diff pane (`review-t<n>-...`, `diff-t<n>`).
-pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
+/// a reviewer or diff pane (`review-t<n>-...`, `diff-t<n>`), or as another task's agent than `agent`.
+pub(in crate::dispatch) fn herdr_only_side_panes(list: &Value, agent: Option<&str>) -> bool {
     list.pointer("/result/panes")
         .and_then(Value::as_array)
         .is_some_and(|panes| {
@@ -163,7 +194,7 @@ pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
                 && panes.iter().all(|pane| {
                     pane.get("label")
                         .and_then(Value::as_str)
-                        .is_some_and(super::super::diff::is_side_pane_label)
+                        .is_some_and(|label| is_not_builder(label, agent))
                 })
         })
 }
@@ -173,10 +204,15 @@ pub(in crate::dispatch) fn herdr_only_review_panes(list: &Value) -> bool {
 pub(in crate::dispatch) fn herdr_missing_builder_pane(
     list: &Value,
     workspace_id: &str,
+    agent: Option<&str>,
 ) -> RootPaneError {
-    if herdr_only_review_panes(list) {
+    if herdr_only_side_panes(list, None) {
         RootPaneError::Failed(format!(
             "herdr workspace {workspace_id} has only a reviewer or diff pane left; close it to relaunch"
+        ))
+    } else if herdr_only_side_panes(list, agent) {
+        RootPaneError::Failed(format!(
+            "herdr workspace {workspace_id} has only panes of other tasks left"
         ))
     } else {
         RootPaneError::Failed(format!("herdr workspace {workspace_id} has no root pane"))
@@ -237,7 +273,7 @@ pub(in crate::dispatch) fn herdr_process_info_is_shell(value: &Value) -> bool {
 }
 
 /// Split `anchor` to the right with a shell in `cwd`, and focus the new pane if asked: its id.
-pub(super) fn herdr_split_right(
+pub(in crate::dispatch) fn herdr_split_right(
     program: &Path,
     anchor: &str,
     cwd: &Path,
@@ -277,8 +313,51 @@ pub(super) fn herdr_pane_is_shell(program: &Path, pane_id: &str) -> bool {
     herdr_json(output).is_ok_and(|value| herdr_process_info_is_shell(&value))
 }
 
+/// `herdr agent get <pane_id>`: what runs in the pane.
+pub(in crate::dispatch) fn herdr_pane_agent(
+    program: &Path,
+    pane_id: &str,
+) -> Result<PaneAgent, String> {
+    let output = crate::process::output(
+        Command::new(program).args(["agent", "get", pane_id]),
+        "herdr",
+        HERDR_CALL_TIMEOUT,
+    )?;
+    pane_agent_outcome(output.status.success(), &output.stdout, &output.stderr)
+}
+
+/// `herdr pane get <pane_id>`, as Herdr answers it.
+fn herdr_pane_get_output(program: &Path, pane_id: &str) -> Result<Output, String> {
+    crate::process::output(
+        Command::new(program).args(["pane", "get", pane_id]),
+        "herdr",
+        HERDR_CALL_TIMEOUT,
+    )
+}
+
+/// The label and working directory of the pane `pane_id`.
+pub(super) fn herdr_pane_anchor(program: &Path, pane_id: &str) -> Result<PaneAnchor, String> {
+    let output = herdr_pane_get_output(program, pane_id)?;
+    herdr_json(output).map(|value| pane_anchor_of(&value))
+}
+
+/// The pane `pane_id`, wherever it is. Only Herdr's own [`PANE_NOT_FOUND`] is `None`: after any other
+/// failure the pane may still be open.
+pub(in crate::dispatch) fn herdr_pane_get(
+    program: &Path,
+    pane_id: &str,
+) -> Result<Option<Value>, String> {
+    let output = herdr_pane_get_output(program, pane_id)?;
+    if herdr_refused_with(&output, PANE_NOT_FOUND) {
+        return Ok(None);
+    }
+    let pane = herdr_json(output)?.pointer("/result/pane").cloned();
+    let pane = pane.filter(Value::is_object);
+    pane.map(Some).ok_or("herdr described no pane".into())
+}
+
 /// `herdr pane close <pane_id>`.
-pub(super) fn herdr_close_pane(program: &Path, pane_id: &str) -> Result<(), String> {
+pub(in crate::dispatch) fn herdr_close_pane(program: &Path, pane_id: &str) -> Result<(), String> {
     let output = crate::process::output(
         Command::new(program).args(["pane", "close", pane_id]),
         "herdr",
@@ -342,7 +421,7 @@ pub(in crate::dispatch) fn rename_outcome(success: bool, stderr: &[u8]) -> Resul
         return Ok(());
     }
     match herdr_error_code(stderr).as_deref() {
-        Some("agent_name_taken" | "agent_not_found") => {
+        Some("agent_name_taken" | AGENT_NOT_FOUND) => {
             Err(RenameError::Refused(herdr_failure(stderr)))
         }
         _ => Err(RenameError::Failed(herdr_failure(stderr))),
@@ -356,7 +435,7 @@ pub(in crate::dispatch) fn pane_agent_outcome(
     stderr: &[u8],
 ) -> Result<PaneAgent, String> {
     if !success {
-        if herdr_error_code(stderr).as_deref() == Some("agent_not_found") {
+        if herdr_error_code(stderr).as_deref() == Some(AGENT_NOT_FOUND) {
             return Ok(PaneAgent::Absent);
         }
         return Err(herdr_failure(stderr));
