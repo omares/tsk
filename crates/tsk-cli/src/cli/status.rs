@@ -1785,6 +1785,48 @@ mod start_tests {
         );
     }
 
+    /// The two tasks have the same profile, and still each has an agent of its own.
+    #[test]
+    fn a_done_by_an_agent_dispatches_the_released_task_of_the_same_profile() {
+        let temp = Temp::new("released-same-profile");
+        let (first, second) = released_pair(&temp);
+        let mut host = Host::default();
+        let (_, released) = run_done_with_host(
+            TaskAddress::Number(first),
+            Some(temp.0.clone()),
+            HostKind::Herdr,
+            "builder",
+            &mut host,
+        )
+        .expect("done");
+        let [released] = released.as_slice() else {
+            panic!("one released task: {released:?}");
+        };
+        assert_eq!(released.number, second);
+        assert!(
+            matches!(released.start, dispatch::ReleasedStart::Dispatched(_)),
+            "{released:?}"
+        );
+        assert_eq!(host.ran, 1);
+        let saved = temp.store().load().expect("load");
+        let task = saved.task_by_number(second).expect("second");
+        assert_eq!(task.status, HumanStatus::Started);
+        assert!(task.dispatch.is_some());
+    }
+
+    #[test]
+    fn an_agents_own_start_of_a_task_never_dispatched_launches_nothing() {
+        let temp = Temp::new("own-undispatched");
+        let number = temp.task(true, false, HumanStatus::Ready);
+        let mut host = Host::default();
+        let outcome = temp
+            .start(number, PLAIN, "builder", &mut host)
+            .expect("start");
+        assert!(matches!(outcome, StartOutcome::Status(_)));
+        assert_eq!(host.ran, 0);
+        assert_eq!(temp.status(number), HumanStatus::Started);
+    }
+
     #[test]
     fn a_done_dispatches_an_assigned_task_it_released() {
         let temp = Temp::new("released-dispatch");

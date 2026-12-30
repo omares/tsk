@@ -92,6 +92,8 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `tsk dispatch` and released tasks keep a status, archive, or delete made while the agent launches.
 - A task moved to trash stays there when another open board or command saves.
 - `--artifact` on a block or review leaves `ctrl+u` and your last delete alone ([block](https://gettsk.sh/docs/cli/#block)).
+- When an agent finishes a task, the task it releases gets its own agent, also when both have the same profile.
+- `ctrl+u` that puts an assigned task back to started says when its agent was not launched.
 - Other `tsk` commands keep running while a done asks Herdr or Rex about the tasks it starts.
 - The `tsk-coordinator` skill waits on the name builders hand back to, so a project's `review_on` wakes it.
 - Saving a task page keeps what others changed in fields you did not touch, and refuses a field you both changed ([how](https://gettsk.sh/docs/task-page/#when-someone-else-changes-the-task)).

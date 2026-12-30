@@ -537,7 +537,7 @@ tsk status <task> review [--done <text>] [--check <text>]... [--next <text>] [--
 
 `<status>` is `open`, `ready`, `started` (or `start`), `blocked`, `review`, or `done`. The command sets that status directly, and repeating it is safe. Output is `status T12 <status> <title>`, sometimes followed by a second line that says what else happened.
 
-When an agent dispatched by tsk runs the command, it acts as that agent. Blocks, reviews, and replies carry its profile name, and its own start never launches another copy. Everyone else acts as `you`. See [storage](/docs/storage/) for the `TSK_AGENT` variable behind this.
+When an agent dispatched by tsk runs the command, it acts as that agent. Blocks, reviews, and replies carry its profile name, and its own start never launches another copy. A task that its done releases still gets an agent of its own. Everyone else acts as `you`. See [storage](/docs/storage/) for the `TSK_AGENT` variable behind this.
 
 **Refusals:** codes and exits in the [exit contract](#exit-contract), by status and flag.
 

@@ -9007,6 +9007,24 @@ fn ctrl_u_on_an_archived_cursor_names_the_task_it_unarchives() {
     assert!(!domain.get(ids[0]).expect("task").archived);
 }
 
+/// An undo launches nothing, so a task it puts back to started says that its agent never ran.
+#[test]
+fn undoing_back_to_started_says_that_the_assigned_agent_was_not_launched() {
+    let (mut domain, mut model, ids, _store, _guard) =
+        numbered_board(&["one"], HumanStatus::Started);
+    domain
+        .assign(ids[0], Some(tsk_tui::domain::Assignee::agent("claude")))
+        .expect("assign");
+    model.sync_from_domain(&domain);
+    select_task(&mut domain, &mut model, ids[0]);
+    let open = BoardIntent::SetStatus(HumanStatus::Open);
+    apply_intent(&mut domain, &mut model, open, None).expect("open");
+    assert_eq!(
+        undo_message(&mut domain, &mut model),
+        "status undone · T1 back to started · @claude was not launched"
+    );
+}
+
 /// Every undone entry names the task(s) it is about: one task by number with where it went,
 /// a marked set by its numbers, or `N tasks` past three (#173).
 #[test]

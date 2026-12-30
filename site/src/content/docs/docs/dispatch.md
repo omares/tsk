@@ -78,6 +78,8 @@ Any `prompt_append` lines from `[dispatch]`, the project, and the profile stack 
 start undone · T12 back to ready · @claude kept running
 ```
 
+An undo never launches an agent. When it puts a task back to started that was never dispatched, the status row says `@claude was not launched`. Run `tsk dispatch T12` to launch it.
+
 ### Interrupted launches
 
 A task is launched once at a time. While one launch runs, another dispatch of the same task refuses, from any terminal. A task that starts by itself after a prerequisite waits for that launch instead. Finish, edit, move, or reassign it meanwhile and nothing launches.

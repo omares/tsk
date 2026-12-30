@@ -269,6 +269,20 @@ impl UndoNote {
                 }
             }
         }
+        // Undo never launches: a task it puts back to started may have no agent on it.
+        let mut idle: Vec<&str> = self
+            .subjects
+            .iter()
+            .filter(|_| self.restores_status)
+            .filter_map(|id| domain.get(*id))
+            .filter(|task| task.status == HumanStatus::Started && task.dispatch.is_none())
+            .filter_map(|task| task.agent_assignee())
+            .collect();
+        idle.sort_unstable();
+        idle.dedup();
+        for assignee in idle {
+            message.push_str(&format!(" · @{assignee} was not launched"));
+        }
         if !self.released.is_empty() {
             message.push_str(&format!(
                 " · {} back to ready",
