@@ -807,6 +807,24 @@ fn a_row_has_the_names_of_its_own_home() {
     assert_eq!(crate::domain::owner_name(), OWNER);
 }
 
+/// `no assignee` is for a Home with an agent that could take the task, wherever the cursor is.
+#[test]
+fn a_row_misses_an_assignee_only_where_its_own_home_has_agents() {
+    let state = same();
+    let id = nth(&state, 12);
+    let both = Both::with(&state, &state);
+    both.home("work").configure(&settings("sam", "heron"));
+    both.home("personal").configure("[board]\nme = \"dana\"\n");
+    let mut here = both.open(None, None);
+    for name in BOTH {
+        here.select(name, id);
+        let screen = here.screen();
+        for row in ["no assignee · app · work", "chore 12  app · personal"] {
+            assert!(screen.contains(row), "on {name}, {row}: {screen}");
+        }
+    }
+}
+
 /// The board in the store may be a newer one than the list shows. A verb is then for the task that was under
 /// the cursor or for none, and never for the one that comes after it.
 #[test]

@@ -30,6 +30,8 @@ pub struct AllHome {
     pub(in crate::ui::board) view: Rc<QueueView>,
     pub(in crate::ui::board) marked: BTreeSet<Uuid>,
     pub(in crate::ui::board) folded: BTreeSet<Uuid>,
+    /// This Home has an agent that a task could be assigned to.
+    pub(in crate::ui::board) has_agents: bool,
     /// There is a change that this Home did not take.
     has_trouble: bool,
 }
@@ -45,6 +47,7 @@ impl AllHome {
             && Rc::ptr_eq(&self.view, &other.view)
             && self.marked == other.marked
             && self.folded == other.folded
+            && self.has_agents == other.has_agents
             && self.has_trouble == other.has_trouble
     }
 }
@@ -333,6 +336,7 @@ impl BoardModel {
             view: self.queue_view(),
             marked: self.marked_ids.clone(),
             folded: self.layout().folded.clone(),
+            has_agents: self.has_agent_profiles(),
             has_trouble: self.chrome.sync_trouble.is_some(),
         }
     }

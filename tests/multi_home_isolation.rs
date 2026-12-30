@@ -548,7 +548,7 @@ impl Isles {
 /// Have the list of all Homes show T12 of `side` alone, with the cursor on it, and see that it does.
 fn finds_the_twin_of(all: &mut Session, side: Side) {
     all.send(format!("/T12 {}\r", side.canary).as_bytes());
-    let row = format!("T12 {TWIN}  app \u{b7} {}", side.name);
+    let row = format!("T12 {TWIN}  no assignee \u{b7} app \u{b7} {}", side.name);
     all.read_until_screen("one of the two", |rows| {
         is_filtered(rows)
             && rows.iter().filter(|it| it.contains(TWIN)).count() == 1

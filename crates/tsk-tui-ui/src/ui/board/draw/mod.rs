@@ -489,6 +489,7 @@ pub(super) fn all_frame<'a>(
                 detail_open: None,
                 row_reply: None,
                 folded_groups: home.folded.clone(),
+                unassigned_labels: home.has_agents,
                 env: crate::ui::envs::EnvPaint {
                     placement: Some(home.snapshot.placement()),
                     links: home.links.clone(),
