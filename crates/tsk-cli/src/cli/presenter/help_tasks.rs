@@ -2,7 +2,7 @@
 
 use super::help::{
     exit_line, group, help, lines, HelpDoc, ARTIFACTS_USAGE, CHECKS_USAGE, CLEAN_USAGE, DIFF_USAGE,
-    DISPATCH_USAGE, EDIT_USAGE, REPLY_USAGE, STATUS_USAGE, STEPS_USAGE,
+    DISPATCH_USAGE, EDIT_USAGE, FOCUS_USAGE, REPLY_USAGE, STATUS_USAGE, STEPS_USAGE,
 };
 use crate::cli::CliOutput;
 
@@ -193,7 +193,7 @@ pub fn checks_help() -> CliOutput {
 pub fn dispatch_help() -> CliOutput {
     help(HelpDoc {
         usage: lines(DISPATCH_USAGE),
-        purpose: "Launch the task's assigned agent in its own worktree and a Herdr workspace or Rex tab, then set the task started.".into(),
+        purpose: "Launch the task's assigned agent in its own worktree and a Herdr workspace, Rex tab, or pane, then set the task started.".into(),
         groups: vec![
             group("Arguments", &[("<task>", "a task number, L- name or UUID")]),
             group(
@@ -239,6 +239,10 @@ pub fn dispatch_help() -> CliOutput {
                     (
                         "checkout",
                         "worktree (default): a worktree each; branch: a new branch in the project folder, one task at a time. The first one set decides: a line !worktree or !branch in the notes, [agent.<name>], [project.\"<path>\"], [dispatch]",
+                    ),
+                    (
+                        "placement",
+                        "tab (default): a new Rex tab or Herdr workspace; split: a pane beside yours; minimized: a minimized pane in your Rex tab, in Herdr the same as tab. The first one set decides: [agent.<name>], [project.\"<path>\"], [dispatch]",
                     ),
                     (
                         "pull_request",
@@ -294,6 +298,31 @@ pub fn diff_help() -> CliOutput {
                 Some("refused, or the tool failed"),
                 true,
             )
+        ),
+    })
+}
+
+pub fn focus_help() -> CliOutput {
+    help(HelpDoc {
+        usage: lines(FOCUS_USAGE),
+        purpose:
+            "Go to the Rex pane a dispatched task's agent runs in. Nothing on the task changes."
+                .into(),
+        groups: vec![
+            group("Arguments", &[("<task>", "a task number, L- name or UUID")]),
+            group(
+                "Options",
+                &[("--state-dir <dir>", "use another board store")],
+            ),
+        ],
+        examples: vec!["tsk focus T12".into()],
+        refusals: vec![
+            "unknown-task, soft-deleted-task, not-dispatched, already-cleaned".into(),
+            "other-machine, unsupported-host, other-host, no-host, agent-gone, host-failed".into(),
+        ],
+        exit: format!(
+            "{} (code store-error)",
+            exit_line("the agent's pane has the focus", Some("refused"), true)
         ),
     })
 }

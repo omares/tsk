@@ -13,7 +13,7 @@ use crate::store::TaskStore;
 
 use super::super::*;
 use super::kit::*;
-use super::rex::{rex_log, rex_repo, rex_stub};
+use super::rex::{rex_block_runs, rex_layout, rex_log, rex_repo, rex_stub};
 
 struct Folder {
     root: PathBuf,
@@ -161,6 +161,7 @@ impl Folder {
             launcher: String::new(),
             naming: None,
             tabs_before: None,
+            shares_tab: false,
             undo: None,
         };
         claim.note(&note).expect("note");
@@ -322,6 +323,76 @@ fn one_task_works_in_the_folder_until_it_is_done() {
     assert_eq!(folder.head(), "tsk/t2-second");
 }
 
+/// Its pane shares a tab: the task's own agent holds the folder there, and a neighbour does not.
+#[test]
+fn a_done_task_in_a_shared_tab_holds_the_folder_only_with_its_own_agent() {
+    let mut folder = Folder::new("in-place-shared");
+    let first = folder.task("First", None);
+    let second = folder.task("Second", None);
+    folder.dispatch(first, false).expect("first");
+    let record = folder.state.get(first).unwrap().dispatch.clone().unwrap();
+    let record = Dispatch {
+        session: "session:stub/block:b".into(),
+        ..record
+    };
+    folder.state.record_dispatch(first, record).expect("record");
+    let done = HumanStatus::Done;
+    folder.state.set_status(first, done).expect("done");
+    folder.save();
+    folder.git(&["switch", "-q", "main"]);
+
+    let neighbour = ("block:other", "t9-implementer", "window:w");
+    rex_block_runs(&folder.root, "block:b", "");
+    let exited = ("block:b", "exited agent", "window:w");
+    let agent = ("block:c", "t1-implementer", "window:w");
+    let process = serde_json::json!({"foreground": {"name": "claude", "cwd": folder.project}});
+    fs::write(
+        folder.root.join("process-block:c.json"),
+        process.to_string(),
+    )
+    .expect("process");
+    rex_layout(&folder.root, &["window:w"], &[neighbour, exited, agent]);
+    let refused = folder.dispatch(second, false).expect_err("agent runs");
+    assert!(refused.contains("the agent of T1 still runs"), "{refused}");
+
+    rex_layout(&folder.root, &["window:w"], &[neighbour, exited]);
+    folder.dispatch(second, false).expect("free");
+}
+
+#[test]
+fn cleaning_a_relaunched_pane_in_the_folder_leaves_no_launcher() {
+    let mut folder = Folder::new("in-place-pane-launcher");
+    let first = folder.task("First", None);
+    folder.dispatch(first, false).expect("first");
+    let record = folder.state.get(first).unwrap().dispatch.clone().unwrap();
+    let record = Dispatch {
+        session: "session:stub/block:b".into(),
+        ..record
+    };
+    folder.state.record_dispatch(first, record).expect("record");
+    folder.save();
+    fs::write(
+        folder.root.join("sessions.json"),
+        r#"{"sessions":[{"session_id":"session:stub"}]}"#,
+    )
+    .expect("sessions");
+    rex_block_runs(&folder.root, "block:b", "");
+    let launchers = |folder: &Folder| {
+        let files = fs::read_dir(folder.root.join("state/launchers")).expect("launchers");
+        files
+            .filter(|file| {
+                let name = file.as_ref().expect("file").file_name();
+                name.to_string_lossy().contains("rex-pane")
+            })
+            .count()
+    };
+    folder.dispatch(first, true).expect("relaunch");
+    assert_eq!(launchers(&folder), 1);
+    let host = &mut folder.host;
+    clean_with_host(&mut folder.state, first, HostKind::Rex, host).expect("clean");
+    assert_eq!(launchers(&folder), 0);
+}
+
 /// Two launches at once, or one whose record is not saved yet: each has its note before it
 /// switches anything.
 #[test]
@@ -434,7 +505,7 @@ fn a_tag_named_like_the_branch_does_not_detach_the_folder() {
     folder.git(&["tag", "main"]);
     let result = folder.dispatch(id, false).expect("dispatch");
     let error = DispatchError::Store("disk full".into());
-    unrecorded(&mut folder.host, &launch_of(&result), error);
+    unrecorded(&mut folder.host, result.number, &launch_of(&result), error);
     assert_eq!(folder.git(&["symbolic-ref", "HEAD"]), "refs/heads/main");
 }
 
@@ -469,7 +540,13 @@ fn a_launch_that_was_not_recorded_goes_back_to_the_branch_before() {
     let result = folder.dispatch(id, false).expect("dispatch");
     let failed = || DispatchError::Store("disk full".into());
     fs::write(folder.project.join("work.txt"), "work").expect("write");
-    let kept = unrecorded(&mut folder.host, &launch_of(&result), failed()).to_string();
+    let kept = unrecorded(
+        &mut folder.host,
+        result.number,
+        &launch_of(&result),
+        failed(),
+    )
+    .to_string();
     assert!(
         kept.contains("left behind: tsk/t1-fix-login checked out"),
         "{kept}"
@@ -477,7 +554,13 @@ fn a_launch_that_was_not_recorded_goes_back_to_the_branch_before() {
     assert!(folder.project.join("work.txt").exists());
 
     fs::remove_file(folder.project.join("work.txt")).expect("remove");
-    let undone = unrecorded(&mut folder.host, &launch_of(&result), failed()).to_string();
+    let undone = unrecorded(
+        &mut folder.host,
+        result.number,
+        &launch_of(&result),
+        failed(),
+    )
+    .to_string();
     assert!(undone.contains("launch undone"), "{undone}");
     assert_eq!(folder.head(), "main");
     assert_eq!(folder.git(&["branch", "--list", "tsk/*"]), "");

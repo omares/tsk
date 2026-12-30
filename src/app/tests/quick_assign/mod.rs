@@ -4,6 +4,7 @@ mod bulk_dispatch;
 #[cfg(unix)]
 mod diff;
 mod environments;
+mod focus;
 mod launch_cursor;
 mod replies;
 mod review;
@@ -149,6 +150,10 @@ pub(super) struct FakeHost {
     pub(super) next_names: std::collections::VecDeque<Option<String>>,
     /// Every diff opened beside the board: (label, directory).
     pub(super) diffs: Vec<(String, PathBuf)>,
+    /// Every pane that got the focus.
+    pub(super) focused: Vec<String>,
+    /// When set, going to an agent waits here until the test lands it.
+    pub(super) held_focus: Option<Vec<(dispatch::FocusJob, dispatch::FocusRequest)>>,
     /// Tear the store file when a root pane is next asked for.
     pub(super) tear_store_at_query: bool,
     /// Every workspace whose root pane was asked for, and every pane asked about.
@@ -202,6 +207,20 @@ impl DispatchHost for FakeHost {
     ) -> Result<String, String> {
         self.diffs.push((label.into(), cwd.into()));
         Ok("pane-diff".into())
+    }
+
+    fn focus_pane(&mut self, pane: &str) -> Result<dispatch::PaneFocus, String> {
+        self.focused.push(pane.into());
+        Ok(dispatch::PaneFocus::Shown)
+    }
+
+    fn begin_focus(&mut self, request: dispatch::FocusRequest) -> dispatch::FocusJob {
+        let job = dispatch::FocusJob::default();
+        match &mut self.held_focus {
+            Some(held) => held.push((job.clone(), request)),
+            None => job.finish(dispatch::focus_agent_with_host(&request, self)),
+        }
+        job
     }
 
     fn begin_replies(&mut self, jobs: Vec<dispatch::ReplyJob>) -> dispatch::ReplyBatch {
@@ -435,6 +454,8 @@ pub(super) fn fake_host(temp: &Temp) -> FakeHost {
         names: Default::default(),
         next_names: Default::default(),
         diffs: Vec::new(),
+        focused: Vec::new(),
+        held_focus: None,
         tear_store_at_query: false,
         root_queries: Vec::new(),
         agent_queries: Vec::new(),
@@ -468,6 +489,17 @@ pub(super) fn handle(
     intent: BoardIntent,
     host: &mut FakeHost,
 ) {
+    handle_on(HostKind::Herdr, temp, domain, model, intent, host);
+}
+
+pub(super) fn handle_on(
+    host_kind: HostKind,
+    temp: &Temp,
+    domain: &mut DomainState,
+    model: &mut BoardModel,
+    intent: BoardIntent,
+    host: &mut FakeHost,
+) {
     let mut recovery = SaveRecovery::new();
     handle_board_intent_with_host(
         &temp.store,
@@ -476,7 +508,7 @@ pub(super) fn handle(
         intent,
         &mut recovery,
         false,
-        HostKind::Herdr,
+        host_kind,
         host,
         &mut |_| {},
     )

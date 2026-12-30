@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::{Dispatch, DomainState, HumanStatus, Task};
+use crate::domain::{AgentHost, Dispatch, DomainState, HumanStatus, Task};
 use crate::fsperm;
 use crate::store::{StoreError, TaskStore};
 
@@ -24,6 +24,7 @@ use super::{
     check::{checkouts_here, project_there, status_touched, EligibleDispatch},
     cleanup::CleanupError,
     exec::{look_up, FoundLaunch, LaunchAck},
+    herdr_pane,
     launch::LaunchUndo,
     naming::workspace_label,
     record,
@@ -87,9 +88,13 @@ pub struct LaunchNote {
     pub launcher: String,
     /// The naming still owed to the agent once its record is saved.
     pub naming: Option<AgentNaming>,
-    /// The tabs that carried the agent's name before the launch opened its own, so none of them
-    /// is taken for it. `None` when the host could not say.
+    /// The tabs that carried the agent's name before the launch opened its own, and their panes of
+    /// that name, so none of them is taken for it. `None` when the host could not say.
     pub tabs_before: Option<Vec<String>>,
+    /// The launch opens one pane in a tab it shares, so a host asked what it opened names that
+    /// pane and never the tab.
+    #[serde(default)]
+    pub shares_tab: bool,
     /// What the launch made, for whoever takes it back after this process. `None` before it is
     /// known, and in a note from before this was kept.
     #[serde(default)]
@@ -676,6 +681,18 @@ pub(super) fn leftover(
             // The project's own folder gets a new workspace each time: go on in the one it has.
             let in_place = is_project_folder(&note.project, &worktree.path);
             if in_place && !record.session.is_empty() && host.root_pane(&record.session).is_ok() {
+                return Ok(Leftover::Worktree(record));
+            }
+            // An agent in a split has no workspace to open. Its pane may be there already.
+            let has_pane = herdr_pane::names_pane(&record.session);
+            if record.host == AgentHost::Herdr && (note.shares_tab || has_pane) {
+                record.worktree = worktree.path.to_string_lossy().into_owned();
+                let note = LaunchNote {
+                    record: record.clone(),
+                    ..note.clone()
+                };
+                let opened = host.launched_session(&note).map_err(DispatchError::Host)?;
+                record.session = opened.unwrap_or_else(|| herdr_pane::pending_id(&worktree.path));
                 return Ok(Leftover::Worktree(record));
             }
             // Opening a worktree that is open already answers with its workspace.

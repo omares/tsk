@@ -9,7 +9,8 @@ use std::time::SystemTime;
 
 use super::super::{
     open_diff_with_host, prepare_diff, rex, CreatedWorktree, DiffError, DiffRequest, DispatchHost,
-    FoundAgent, HostKind, HostPlatform, PaneAgent, PaneAnchor, RootPaneError, SystemDispatchHost,
+    FoundAgent, HerdrHere, HostKind, HostPlatform, PaneAgent, PaneAnchor, RootPaneError,
+    SystemDispatchHost,
 };
 use super::rex_stub;
 use crate::agents::{ConfigDocument, DiffSettings};
@@ -84,11 +85,11 @@ impl DispatchHost for DiffHost {
     }
     fn find_agent(
         &mut self,
-        workspace: &str,
+        record: &Dispatch,
         agent: Option<&str>,
     ) -> Result<FoundAgent, RootPaneError> {
         self.asked
-            .push((workspace.into(), agent.map(str::to_string)));
+            .push((record.session.clone(), agent.map(str::to_string)));
         self.found
             .clone()
             .ok_or_else(|| RootPaneError::WorkspaceGone("closed".into()))
@@ -433,7 +434,10 @@ fn herdr_splits_the_boards_own_pane_and_focuses_the_new_one() {
     );
     let mut host = SystemDispatchHost::in_state_dir(temp.0.join("state"))
         .with_herdr(herdr)
-        .in_herdr_pane(Some("w1:p3".into()));
+        .in_herdr(HerdrHere {
+            workspace: None,
+            pane: Some("w1:p3".into()),
+        });
     let pane = host
         .open_pane_here("diff-t1", &temp.worktree(), None)
         .expect("pane");
@@ -446,7 +450,7 @@ fn herdr_splits_the_boards_own_pane_and_focuses_the_new_one() {
             temp.worktree().display()
         )
     );
-    let mut lost = host.in_herdr_pane(None);
+    let mut lost = host.in_herdr(HerdrHere::default());
     let error = lost
         .open_pane_here("diff-t1", &temp.worktree(), None)
         .expect_err("no anchor");

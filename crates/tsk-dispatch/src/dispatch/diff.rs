@@ -5,13 +5,15 @@
 
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
-use std::sync::{Arc, Mutex};
 
 use crate::agents::{find_unix_program, DiffSettings, RenderContext, RenderedLaunch};
 use crate::domain::{AgentHost, Dispatch, Task};
 
 use super::{
-    launcher::{launcher_command, own_launcher, powershell_launch_line, sh_launch_line},
+    job::Job,
+    launcher::{
+        launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
+    },
     naming::{agent_name, rendered_artifacts, rendered_steps},
     reply::sits_where_dispatched,
     rex, DispatchHost, HostKind, HostPlatform, PaneAgent,
@@ -159,24 +161,7 @@ pub struct OpenedDiff {
 }
 
 /// Handle for a diff opening off the board's event loop.
-#[derive(Debug, Clone, Default)]
-pub struct DiffJob(Arc<Mutex<Option<Result<OpenedDiff, DiffError>>>>);
-
-impl DiffJob {
-    pub fn finish(&self, result: Result<OpenedDiff, DiffError>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result);
-    }
-
-    pub fn take(&self) -> Option<Result<OpenedDiff, DiffError>> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-    }
-}
+pub type DiffJob = Job<Result<OpenedDiff, DiffError>>;
 
 /// The argv for `request`, with its program found and its agent looked up. The host is asked
 /// only when the command names `{agent_pane}`.
@@ -242,7 +227,7 @@ fn agent_pane(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<Str
         return None;
     }
     let expected = agent_name(request.number, assignee);
-    let found = host.find_agent(&record.session, Some(&expected)).ok()?;
+    let found = host.find_agent(record, Some(&expected)).ok()?;
     let herdr = record.host == AgentHost::Herdr;
     let is_it = match &found.agent {
         PaneAgent::Present { name: Some(name) } => *name == expected,
@@ -267,7 +252,7 @@ pub fn open_diff_with_host(
         return Err(DiffError::NoHost);
     }
     let prepared = prepare_diff(request, host)?;
-    let key = own_launcher(&request.record().session);
+    let key = own_launcher(&launcher_key(request.record()));
     let label = format!("diff-t{}", request.number);
     if let Err(error) = open_pane(&prepared, &key, &label, host) {
         host.remove_launcher(&key);
@@ -278,16 +263,16 @@ pub fn open_diff_with_host(
     })
 }
 
-/// Whether `label` is one of a diff pane: `diff-t<digits>`.
-pub(super) fn is_diff_label(label: &str) -> bool {
-    label.strip_prefix("diff-t").is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
+/// The digits of the label of a diff pane: `diff-t<digits>`.
+pub(super) fn diffed_task(label: &str) -> Option<&str> {
+    let number = label.strip_prefix("diff-t")?;
+    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then_some(number)
 }
 
 /// Whether `label` is one of a pane tsk opened beside an agent, which is never the agent's own.
 pub(super) fn is_side_pane_label(label: &str) -> bool {
-    is_diff_label(label) || super::review::is_review_label(label)
+    diffed_task(label).is_some() || super::review::is_review_label(label)
 }
 
 /// A script that runs the tool, on disk.
@@ -374,7 +359,7 @@ pub fn run_diff_here(
     host: &mut impl DispatchHost,
 ) -> Result<(), DiffError> {
     let name = &prepared.argv[0];
-    let key = own_launcher(&request.record().session);
+    let key = own_launcher(&launcher_key(request.record()));
     let mut command = match host.platform() {
         HostPlatform::Unix => {
             let mut command = Command::new(name);

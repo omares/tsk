@@ -42,9 +42,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 # Agent profiles let you assign a task to an agent (`@` or `!a name`).
 # In Herdr or Rex, starting an assigned project task (ctrl+s) dispatches it:
 # tsk creates a git worktree for the task, or a branch in the project's folder
-# if you chose that, opens a Herdr workspace or Rex tab there, and runs the
-# profile's command. Outside Herdr and Rex, or on
-# a desk task, a start only sets the status.
+# if you chose that, opens a Herdr workspace or a Rex tab or pane there, and
+# runs the profile's command. Outside Herdr and Rex, or on a desk task, a
+# start only sets the status.
 #
 # Any agent that runs in a terminal works, including ones not listed here.
 # A profile needs only:
@@ -66,6 +66,9 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   checkout = "branch"  where this agent works: "worktree" or "branch",
 #                        overriding `checkout` in `[project."<path>"]` and
 #                        `[dispatch]`
+#   placement = "split"  where this agent opens: "tab", "split", or
+#                        "minimized", overriding `placement` in
+#                        `[project."<path>"]` and `[dispatch]`
 #   [agent.<name>.env]   extra environment variables, as strings
 #   KEY = "value"
 #
@@ -197,6 +200,8 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #   pull_request   "auto" or "off", overriding `[dispatch]` `pull_request`
 #   checkout       "worktree" or "branch", overriding `[dispatch]` `checkout`;
 #                  `[agent.<name>]` `checkout` overrides it
+#   placement      "tab", "split", or "minimized", overriding `[dispatch]`
+#                  `placement`; `[agent.<name>]` `placement` overrides it
 #   worktrees      worktree root for this project, overriding `[dispatch]`
 #                  `worktrees`; absolute or starting with `~`
 # [project."~/code/my-app"]
@@ -234,6 +239,12 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #                  one agent at a time. `[project."<path>"]` and then
 #                  `[agent.<name>]` `checkout` override it, and a line
 #                  `!worktree` or `!branch` in a task's notes overrides all
+#   placement      where an agent opens. "tab" (the default): a new Rex tab or
+#                  Herdr workspace; "split": a pane beside the one you
+#                  dispatch from; "minimized": a minimized floating pane in
+#                  that Rex tab, and in Herdr the same as "tab".
+#                  `[project."<path>"]` and then `[agent.<name>]` `placement`
+#                  override it
 #   prompt         replaces the default prompt for every dispatch; setting
 #                  it with `prompt_append` is an error
 #   prompt_append  added after the prompt for every dispatch, before project
@@ -460,6 +471,32 @@ impl PullRequestMode {
 fn parse_checkout(value: &str) -> Result<CheckoutMode, String> {
     CheckoutMode::parse(value)
         .ok_or_else(|| format!("checkout {value:?} is not worktree or branch"))
+}
+
+/// Where a dispatched agent opens: the `placement` of `[dispatch]`, `[project."<path>"]` or
+/// `[agent.<name>]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentPlacement {
+    /// In a Rex tab or Herdr workspace of its own.
+    #[default]
+    Tab,
+    /// In a pane beside the one tsk runs in.
+    Split,
+    /// In a minimized floating pane of the Rex tab tsk runs in. Herdr has none, and opens a workspace.
+    Minimized,
+}
+
+impl AgentPlacement {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "tab" => Ok(Self::Tab),
+            "split" => Ok(Self::Split),
+            "minimized" => Ok(Self::Minimized),
+            other => Err(format!(
+                "placement {other:?} is not tab, split or minimized"
+            )),
+        }
+    }
 }
 
 /// `config.toml`, read and parsed once for every setting taken from it.
@@ -689,6 +726,7 @@ impl AgentProfiles {
             prompt_append: None,
             env: BTreeMap::new(),
             checkout: None,
+            placement: None,
         };
         Self {
             profiles: names.iter().map(|name| (name.clone(), unknown())).collect(),
@@ -839,6 +877,8 @@ pub struct AgentProfile {
     pub env: BTreeMap<String, String>,
     /// Overrides the project's and `[dispatch]`'s `checkout`.
     pub checkout: Option<CheckoutMode>,
+    /// Overrides the project's and `[dispatch]`'s `placement`.
+    pub placement: Option<AgentPlacement>,
 }
 
 /// `[project."<path>"]` in `config.toml`: per-repository dispatch settings.
@@ -856,6 +896,8 @@ pub struct ProjectSettings {
     pub pull_request: Option<PullRequestMode>,
     /// Overrides `[dispatch] checkout`.
     pub checkout: Option<CheckoutMode>,
+    /// Overrides `[dispatch] placement`.
+    pub placement: Option<AgentPlacement>,
 }
 
 impl ProjectSettings {
@@ -1520,6 +1562,8 @@ pub struct DispatchSettings {
     pub pull_request: Option<PullRequestMode>,
     /// Where dispatches work, unless the agent's profile or the project says otherwise.
     pub checkout: Option<CheckoutMode>,
+    /// Where agents open in Rex, unless their profile or the project says otherwise.
+    pub placement: Option<AgentPlacement>,
     /// Every `[project."<path>"]` entry in file order, keeping `None` when it omits
     /// `worktrees`, so the first matching table wins without falling through to a shadowed one.
     project_worktrees: Vec<(String, Option<PathBuf>)>,
@@ -1551,6 +1595,20 @@ impl DispatchSettings {
             .unwrap_or_default()
     }
 
+    /// Where an agent with this profile opens for a project with these settings: the first
+    /// `placement` set by the profile, the project, or `[dispatch]`, else a tab.
+    pub fn placement_in(
+        &self,
+        profile: &AgentProfile,
+        project: Option<&ProjectSettings>,
+    ) -> AgentPlacement {
+        profile
+            .placement
+            .or_else(|| project.and_then(|project| project.placement))
+            .or(self.placement)
+            .unwrap_or_default()
+    }
+
     /// The configured worktree root for `project` and which table supplied it.
     pub fn worktrees_for(&self, project: &Path) -> (Option<&Path>, WorktreeSource) {
         let project = project.to_string_lossy();
@@ -1573,41 +1631,44 @@ impl DispatchSettings {
         let invalid = |message: String| AgentLoadError::InvalidDocument {
             message: format!("[dispatch] {message}"),
         };
-        let (worktrees, prompt, prompt_append, pull_request, checkout) =
-            match document.get("dispatch") {
-                None => (None, None, None, None, None),
-                Some(dispatch) => {
-                    let table = dispatch
-                        .as_table_like()
-                        .ok_or_else(|| invalid("must be a table".into()))?;
-                    if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
-                        !matches!(
-                            *key,
-                            "worktrees" | "prompt" | "prompt_append" | "pull_request" | "checkout"
-                        )
-                    }) {
-                        return Err(invalid(format!("unknown key {key:?}")));
-                    }
-                    let worktrees = table
-                        .get("worktrees")
-                        .map(|item| parse_worktrees(item, |message| invalid(message.to_string())))
-                        .transpose()?;
-                    let string = |key: &str| string_key(table, key).map_err(invalid);
-                    let prompt = string("prompt")?;
-                    let prompt_append = string("prompt_append")?;
-                    if prompt.is_some() && prompt_append.is_some() {
-                        return Err(invalid(PROMPT_AND_APPEND_CONFLICT.into()));
-                    }
-                    let pull_request = string("pull_request")?
-                        .map(|value| PullRequestMode::parse(&value).map_err(invalid))
-                        .transpose()?;
-                    let checkout = string("checkout")?
-                        .map(|value| parse_checkout(&value).map_err(invalid))
-                        .transpose()?;
-                    (worktrees, prompt, prompt_append, pull_request, checkout)
-                }
-            };
-        let mut project_worktrees = Vec::new();
+        let mut settings = Self::default();
+        if let Some(dispatch) = document.get("dispatch") {
+            let table = dispatch
+                .as_table_like()
+                .ok_or_else(|| invalid("must be a table".into()))?;
+            if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
+                !matches!(
+                    *key,
+                    "worktrees"
+                        | "prompt"
+                        | "prompt_append"
+                        | "pull_request"
+                        | "checkout"
+                        | "placement"
+                )
+            }) {
+                return Err(invalid(format!("unknown key {key:?}")));
+            }
+            settings.worktrees = table
+                .get("worktrees")
+                .map(|item| parse_worktrees(item, |message| invalid(message.to_string())))
+                .transpose()?;
+            let string = |key: &str| string_key(table, key).map_err(invalid);
+            settings.prompt = string("prompt")?;
+            settings.prompt_append = string("prompt_append")?;
+            if settings.prompt.is_some() && settings.prompt_append.is_some() {
+                return Err(invalid(PROMPT_AND_APPEND_CONFLICT.into()));
+            }
+            settings.pull_request = string("pull_request")?
+                .map(|value| PullRequestMode::parse(&value).map_err(invalid))
+                .transpose()?;
+            settings.checkout = string("checkout")?
+                .map(|value| parse_checkout(&value).map_err(invalid))
+                .transpose()?;
+            settings.placement = string("placement")?
+                .map(|value| AgentPlacement::parse(&value).map_err(invalid))
+                .transpose()?;
+        }
         // If `[project]` or an entry is not a table, let `AgentProfiles` report that error.
         if let Some(projects) = document
             .get("project")
@@ -1625,17 +1686,12 @@ impl DispatchSettings {
                         })
                     })
                     .transpose()?;
-                project_worktrees.push((path.to_string(), worktrees));
+                settings
+                    .project_worktrees
+                    .push((path.to_string(), worktrees));
             }
         }
-        Ok(Self {
-            worktrees,
-            prompt,
-            prompt_append,
-            pull_request,
-            checkout,
-            project_worktrees,
-        })
+        Ok(settings)
     }
 }
 
@@ -1838,7 +1894,7 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
     if let Some(key) = table.iter().map(|(key, _)| key).find(|key| {
         !matches!(
             *key,
-            "command" | "prompt" | "prompt_append" | "env" | "checkout"
+            "command" | "prompt" | "prompt_append" | "env" | "checkout" | "placement"
         )
     }) {
         return Err(invalid_profile(name, format!("unknown key {key:?}")));
@@ -1869,6 +1925,11 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
     let checkout = string("checkout")?
         .map(|value| parse_checkout(&value).map_err(|message| invalid_profile(name, message)))
         .transpose()?;
+    let placement = string("placement")?
+        .map(|value| {
+            AgentPlacement::parse(&value).map_err(|message| invalid_profile(name, message))
+        })
+        .transpose()?;
 
     let env = match table.get("env") {
         None => BTreeMap::new(),
@@ -1891,6 +1952,7 @@ fn parse_profile(name: &str, table: &dyn TableLike) -> Result<AgentProfile, Agen
         prompt_append,
         env,
         checkout,
+        placement,
     })
 }
 
@@ -1917,6 +1979,7 @@ fn parse_projects(
                         | "prompt_append"
                         | "pull_request"
                         | "checkout"
+                        | "placement"
                         | "worktrees"
                 )
             }) {
@@ -1938,10 +2001,14 @@ fn parse_projects(
             let checkout = string("checkout")?
                 .map(|value| parse_checkout(&value).map_err(|message| refuse(&message)))
                 .transpose()?;
+            let placement = string("placement")?
+                .map(|value| AgentPlacement::parse(&value).map_err(|message| refuse(&message)))
+                .transpose()?;
             Ok((
                 path.to_string(),
                 ProjectSettings {
                     checkout,
+                    placement,
                     review_on,
                     prompt,
                     prompt_append,
@@ -2712,6 +2779,7 @@ command = ["pi"]
             prompt_append: None,
             env: Default::default(),
             checkout: None,
+            placement: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2741,6 +2809,7 @@ command = ["pi"]
             prompt_append: None,
             env: Default::default(),
             checkout: None,
+            placement: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2761,6 +2830,7 @@ command = ["pi"]
             prompt_append: None,
             env: Default::default(),
             checkout: None,
+            placement: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2779,6 +2849,7 @@ command = ["pi"]
             prompt_append: None,
             env: Default::default(),
             checkout: None,
+            placement: None,
         };
 
         let rendered = profile.render(&context(), None, None, true);
@@ -2942,6 +3013,52 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             error.to_string(),
             "config.toml: [dispatch] checkout \"copy\" is not worktree or branch"
         );
+    }
+
+    #[test]
+    fn a_placement_is_the_first_one_set_by_profile_project_and_dispatch() {
+        use AgentPlacement::{Minimized, Split, Tab};
+        for (own, project, dispatch, opens) in [
+            (None, None, None, Tab),
+            (None, None, Some("split"), Split),
+            (None, Some("minimized"), Some("split"), Minimized),
+            (None, Some("tab"), Some("split"), Tab),
+            (Some("split"), None, None, Split),
+            (Some("tab"), Some("split"), Some("minimized"), Tab),
+            (Some("minimized"), Some("split"), Some("tab"), Minimized),
+        ] {
+            let line = |value: Option<&str>| {
+                value.map_or(String::new(), |value| format!("placement = \"{value}\"\n"))
+            };
+            let config = format!(
+                "[agent.pi]\ncommand = [\"pi\"]\n{}[project.\"/repos/app\"]\n{}[dispatch]\n{}",
+                line(own),
+                line(project),
+                line(dispatch)
+            );
+            let document = ConfigDocument::parse(&config);
+            let profiles = document.agent_profiles().expect("profiles");
+            let settings = document.dispatch_settings().expect("dispatch");
+            let profile = profiles.get("pi").expect("profile");
+            let project = profiles.project(Path::new("/repos/app"));
+            assert_eq!(settings.placement_in(profile, project), opens, "{config}");
+        }
+    }
+
+    #[test]
+    fn a_bad_placement_value_is_an_error_of_its_table() {
+        let says = "placement \"float\" is not tab, split or minimized";
+        let profile = "[agent.pi]\ncommand = [\"pi\"]\nplacement = \"float\"\n";
+        let project = "[project.\"/repos/app\"]\nplacement = \"float\"\n";
+        for (config, table) in [
+            (profile, "agent \"pi\":"),
+            (project, "project \"/repos/app\":"),
+        ] {
+            let error = AgentProfiles::parse(config).expect_err("refuses");
+            assert_eq!(error.to_string(), format!("config.toml: {table} {says}"));
+        }
+        let error = DispatchSettings::parse("[dispatch]\nplacement = \"float\"\n").unwrap_err();
+        assert_eq!(error.to_string(), format!("config.toml: [dispatch] {says}"));
     }
 
     #[test]
@@ -3381,6 +3498,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             prompt_append: None,
             env: [("TSK_TEST_KEY".to_string(), "secret value".to_string())].into(),
             checkout: None,
+            placement: None,
         };
         let rendered = profile.render(&RenderContext { title, ..context() }, None, None, true);
         let launchers = dir.path().join("launchers");
@@ -3499,6 +3617,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             prompt_append: None,
             env: [("API_TOKEN".to_string(), "it's secret".to_string())].into(),
             checkout: None,
+            placement: None,
         };
         let rendered = profile.render(&context(), None, None, true);
         let script = rendered.shell_script("/state/launchers/dispatch-w1.sh");
@@ -3606,6 +3725,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             )]
             .into(),
             checkout: None,
+            placement: None,
         };
         let rendered = profile.render(
             &RenderContext {
@@ -3686,6 +3806,8 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             "command = ",
             "prompt = ",
             "prompt_append = ",
+            "checkout = ",
+            "placement = ",
             "[agent.<name>.env]",
             "method ",
             "group ",
@@ -3717,6 +3839,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             "prompt_append ",
             "pull_request ",
             "checkout ",
+            "placement ",
             "worktrees ",
         ] {
             assert!(
@@ -3735,6 +3858,7 @@ These commands are all you need; `tsk guide worker` has the rest. Exit 1 is a re
             "prompt_append ",
             "pull_request ",
             "checkout ",
+            "placement ",
         ] {
             assert!(
                 dispatch_section.contains(&format!("#   {key}")),

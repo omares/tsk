@@ -77,7 +77,7 @@ Do not add `crates/*/tests/` directories (`tests/cli_discovery.rs` keeps root ta
 | `crates/tsk-domain/src/` | pure core: `domain/` (`after`, `approval` (what the owner signs), `artifact`, `block`, `due`, `env`, `events`, `handle`, `index`, `made`, `origin`, `project`, `task`, `thread`, `time_serde`, `undo`), `scope`, `context`, `device` (a paired device's role, and the secret type that never shows), `text` (escaping, width, base64), `wrap` (the one wrap engine), `age`, `activity`, `queue` |
 | `crates/tsk-store/src/` | `store` (`tsk.json` format, migrations, trash), `fsperm`, `process`, `repository` (a worktree's main checkout, and `origin`), `delivery`, `devices` (Home's `devices.json` and `pairing.json`, a device's `home.json`), `signing` (the owner's key), `runner` (what a machine that runs agents keeps, and the doors on Home), `backup/`, `agents` (`config.toml` profiles), `spool` (a device's `mirror.json`, `outbox.jsonl`, `aliases.json`, `refusal.json` and `retry.json`), `update` (release check), `net` (shared HTTPS/PowerShell helpers), `worker_hub` |
 | `crates/tsk-transport/src/` | the link to tsk on another machine: `frame` (JSON lines), `message` (hello, requests), `connection` (both ways at once, `heartbeat`), `child`, `ssh` (the one command line), `auth` (a device and its Home prove themselves), `upgrade/` (the link over HTTPS: `dial`, `listen`, `tls`, `head`) |
-| `crates/tsk-dispatch/src/` | `dispatch.rs` + `dispatch/` (host seam, `claim`, launch, `record`, launcher, naming, cleanup, `diff`, `pr`, `review`, `rex`, `batch`, `released`, `reply`, `route`, `system/`, `exec/` for the machine an operation runs on, with the runner in `exec/server.rs` and the way to it in `exec/door.rs`), `git_base` |
+| `crates/tsk-dispatch/src/` | `dispatch.rs` + `dispatch/` (host seam, `claim`, launch, `record`, launcher, naming, cleanup, `diff`, `focus`, `pr`, `review`, `rex`, `batch`, `released`, `reply`, `route`, `system/`, `exec/` for the machine an operation runs on, with the runner in `exec/server.rs` and the way to it in `exec/door.rs`), `git_base` |
 | `crates/tsk-cli/src/` | `cli/` (headless verbs, `context` for who runs one and where, `serve/` and `join` for paired devices, with `serve/rpc/` for what each role may ask, change and see and `serve/runner.rs` for a runner that is connected, `runner` and `approve` for agents on other machines, `home/` for the verbs on a device that has joined, with and without a link (`offline`), `parser`, `router`, `presenter/`), `setup.rs` + `setup/` (`tsk setup herdr`, `tsk setup rex`, `rex.lua`), `setup_agent/` (skill install for `tsk-cli` and `tsk-coordinator`) |
 | `crates/tsk-tui-ui/src/` | `ui/` (`input/`, `mouse`, `render/`, `edit` re-exporting `tsk_domain::wrap`, `markdown`, `tier`, `board/` with `model/`, `apply/`, `draw/`, cards, commands, selector), `capture`, `linked_branches` (branches of joined machines), `save_recovery` |
 | `scripts/open-board.sh`, `scripts/open-capture.sh`, `scripts/*.ps1` | Herdr launchers for a source checkout's `herdr plugin link .`; `tsk setup herdr` registers the native flags instead |
@@ -374,7 +374,7 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   from the process.
 - `home.json` in the state directory is what makes a machine a joined device. With it no command and
   no board opens a store here, not even an empty one (`cli::home::joined` is asked first), and one
-  that cannot be read is an error. `backup`, `clean`, `diff`, `dispatch`, `restore`, `trash` and
+  that cannot be read is an error. `backup`, `clean`, `diff`, `dispatch`, `focus`, `restore`, `trash` and
   `list --deleted` refuse there.
 - A verb on a device is the verb of Home on a copy (`HomeSession`). `Made` is what it changed and
   `home/translate.rs` says it as typed changes. That file names every field of `Task`: a difference
@@ -736,6 +736,46 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   removal-mark files key on it). Every recorded-tab lookup goes through `rex::locate_window`,
   which follows a moved tab by window id; only a readable "no session holds it" reads as gone.
   `REX_BLOCK` wins over `REX_SESSION`, resolved to a session only when a tab opens.
+- A Rex record names a tab (`session:…/window:…`), or one pane of a tab the agent shares
+  (`session:…/block:…`, `rex::Place::Pane`). Of a shared tab only that pane is the agent's, or one
+  labelled for the task that runs in its worktree once the recorded one is not. A neighbour under
+  any other label is never asked what it runs.
+- Labels carry a task number, and two boards may share a tab: beside a recorded pane, one counts or
+  is closed only when it runs in the record's worktree (`rex::runs_where`). On macOS Rex shows only
+  `login` of an agent, so its resume record tells. An agent whose place stays unknown refuses. A
+  reviewer blocks nothing: it stays open, and the result names its pane.
+- A recorded pane is closed with `block.close`, after the task's reviewer panes, and never with the
+  tab. Reviewers are looked for in every session, since they outlive a pane that was closed by hand:
+  a cleanup and a relaunch into a new tab close them first (`rex::close_reviewers`). One that has
+  exited runs nowhere, and is closed only while the recorded pane leads to its tab.
+- The tab of an agent that dispatches from it may hold another task's agent by now, or the pane
+  tsk runs in. Closing such a tab closes only the task's own panes (`rex::close_agent_tab`), and unsure leaves the tab. A pane
+  labelled for another task is never read as this one's agent under another label (`rex::without_agent`).
+  So a cleaned record may name a tab that is still open: a relaunch refuses only when the agent itself may
+  run there (`rex::refuse_open`).
+- Taking a launch back goes by the number of its task, never by a label (`DispatchHost::close_launched`).
+  When it finds no pane of its own in a shared tab, the agent may still run: worktree and claim stay.
+- That look at every session never runs on the event loop: confirming a card asks
+  `inspect_still_missing`, and the close finds out what is open.
+- A relaunch into a new pane records that one (`rex::record_id`), as nothing leads from the old one
+  to the agent. It closes one whose agent exited (`Reuse::Replace`), and leaves one that lost its
+  label (`Reuse::Add`). So launchers are named by `launcher_key`, not by the session.
+- `DispatchHost::placement` says what a launch opens before its note is written, since the note has to
+  say it too. `placement` in `config.toml` counts only where tsk knows its own pane: never on a
+  runner. A split or minimized launch records its pane, never the tab.
+  In a batch each split anchors on the one before (`last_split`), so the board's pane is halved once.
+- A Herdr record is a workspace, or `<workspace>/<pane>` for a split (`herdr_pane.rs`). Git makes and
+  removes that worktree: `herdr worktree remove` would close the workspace. Herdr may give a closed
+  pane's id to another, so a pane counts only with the task's agent name, never by its id alone. One that
+  still has the recorded id and cannot be ruled out is an error, never a gone agent
+  (`herdr_pane::agent_pane`): gone would start a second agent, or remove the worktree under it.
+  Of a pane that its workspace does not list, only the code `pane_not_found` says that it is gone.
+- A split in the workspace of a Herdr dispatch outlives it: with another task's pane there, cleanup
+  closes only the task's own panes (`DispatchHost::shares_workspace`) and git removes the worktree. The
+  store tells of such a pane also when its label is gone, read at that moment and not when the cleanup
+  was planned: one before it in the same run may have ended the neighbour.
+- An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
+  (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the
   merged state, under the save's lock, never on the copy it was checked with. A status, archive,
   or delete made meanwhile stays.

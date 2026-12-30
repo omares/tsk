@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use crate::domain::{Dispatch, HumanStatus};
+use crate::domain::{AgentHost, Dispatch, DomainState, HumanStatus};
 use crate::git_base::{git_process_output, git_process_output_outliving_tsk};
 use crate::store::{StoreError, TaskStore};
 
-use super::super::{claim, LaunchStage, PaneAgent, RootPaneError};
+use super::super::{
+    claim, naming::agent_prefix_of_branch, rex, LaunchStage, PaneAgent, RootPaneError,
+};
 use super::git::{canonical_cleanup_path, cleanup_query, commit_of, same_path, worktree_status};
 use super::{herdr::command_failure, SystemDispatchHost, REMOVAL_TIMEOUT};
 
@@ -56,6 +58,11 @@ pub(super) fn listed_root(project: &Path, path: &Path) -> Option<PathBuf> {
     is_project_folder(project, path).then(|| checkout_root(project))?
 }
 
+/// What a message calls the task `number`.
+pub(super) fn task_name(number: Option<u64>) -> String {
+    number.map_or("another task".into(), |number| format!("T{number}"))
+}
+
 impl SystemDispatchHost {
     pub(super) fn check_out_branch_impl(
         &mut self,
@@ -84,6 +91,15 @@ impl SystemDispatchHost {
             (false, None) => return Err(format!("the branch {branch} is gone")),
         }
         Ok(Some(previous))
+    }
+
+    /// The board as the store has it now, empty when there is none.
+    pub(super) fn board_now(&self) -> Result<DomainState, String> {
+        match TaskStore::new(&self.state_dir).load() {
+            Ok(board) => Ok(board),
+            Err(StoreError::Missing { .. }) => Ok(DomainState::default()),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// Refuse while another task than `task` works in the checkout `project` is in.
@@ -115,15 +131,8 @@ impl SystemDispatchHost {
     ) -> Result<Option<(String, Dispatch)>, String> {
         // The notes first: a launch is on the board before its note goes.
         let launching = claim::others_launching(&self.state_dir, task)?;
-        let board = match TaskStore::new(&self.state_dir).load() {
-            Ok(board) => board,
-            Err(StoreError::Missing { .. }) => Default::default(),
-            Err(error) => return Err(error.to_string()),
-        };
-        let name = |id: Uuid| {
-            let number = board.get(id).and_then(|task| task.number);
-            number.map_or("another task".to_string(), |number| format!("T{number}"))
-        };
+        let board = self.board_now()?;
+        let name = |id: Uuid| task_name(board.get(id).and_then(|task| task.number));
         for (id, running, note) in launching {
             let Some(note) = note.filter(|note| works_in(root, &note.record)) else {
                 continue;
@@ -164,7 +173,13 @@ impl SystemDispatchHost {
         if self.kind.agent_host() != Some(record.host) {
             return true;
         }
-        match self.find_agent_impl(&record.session, None) {
+        // Other agents may run beside it: only the task's own counts.
+        let shares = record.host == AgentHost::Herdr || rex::names_pane(&record.session);
+        let agent = match shares {
+            true => agent_prefix_of_branch(&record.branch),
+            false => None,
+        };
+        match self.find_agent_impl(record, agent.as_deref()) {
             Ok(found) => found.agent != PaneAgent::Absent,
             Err(RootPaneError::WorkspaceGone(_)) => false,
             Err(RootPaneError::Failed(_)) => true,
