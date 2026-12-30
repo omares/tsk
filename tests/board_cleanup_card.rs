@@ -12,8 +12,8 @@ use ratatui_core::style::Modifier;
 use ratatui_core::terminal::Terminal;
 use tsk_tui::agents::MergeMethod;
 use tsk_tui::dispatch::pr::{pr_view_outcome, MergeJob, PrLookupError, PrProbeResult, PrState};
-use tsk_tui::dispatch::PullRequest;
-use tsk_tui::domain::{Dispatch, DomainState};
+use tsk_tui::dispatch::{Ahead, BaseHere, BranchHere, PullRequest};
+use tsk_tui::domain::{Dispatch, DomainState, EnvId};
 use tsk_tui::ui::board::{
     apply_intent, board_hit_map, draw_board, BoardModel, BulkCleanup, CleanupChoice, CleanupPr,
     CleanupPrompt, CleanupRow, CleanupRowState, CleanupRun, CleanupRunRow, MergedPr,
@@ -48,6 +48,7 @@ fn record(number: u64) -> Dispatch {
 fn row(number: u64) -> CleanupRow {
     CleanupRow {
         in_place: false,
+        here: Default::default(),
         merge_check: None,
         check_failed: false,
         pr: CleanupPr {
@@ -563,7 +564,8 @@ fn h_the_finished_card_says_what_happened_and_reports_the_remote_branch_truthful
         let mut run = finished_run(vec![run_row(7, cleaned.clone())], None);
         run.merged.push(MergedPr {
             identifier: "T7".into(),
-            pr: "PR #193 (squash)".into(),
+            what: "PR #193 (squash)".into(),
+            ahead: None,
             remote_left,
         });
         model.begin_cleanup_run(run);
@@ -983,16 +985,33 @@ fn a_task_in_the_project_folder_is_never_said_to_lose_anything() {
         options.map(|option| option.text).collect::<Vec<_>>()
     };
     let single = |row| texts(&CleanupPrompt::single(in_place(row)));
-    let plain = [
-        "mark done · close agent tab · keep the branch",
-        "mark done · keep everything",
-    ];
-    assert_eq!(single(row(1)), plain);
-    assert_eq!(single(merged(1, 42)), plain);
+    let plain = |branch: &str| {
+        [
+            format!("mark done · close agent tab · {branch}"),
+            "mark done · keep everything".to_string(),
+        ]
+    };
+    assert_eq!(single(row(1)), plain("keep the branch (not merged)"));
+    assert_eq!(single(merged(1, 42)), plain("delete the branch"));
+    let on_branch = |mut row: CleanupRow, base: bool| {
+        row.here = here(false);
+        row.here.checked_out = true;
+        row.here.base = row.here.base.filter(|_| base);
+        row
+    };
+    assert_eq!(
+        single(on_branch(merged(1, 42), true)),
+        plain("switch the project folder to main · delete the branch")
+    );
+    assert_eq!(
+        single(on_branch(merged(1, 42), false)),
+        plain("keep the branch"),
+        "nothing to switch to"
+    );
     assert_eq!(
         single(open_pr(1, 42)),
         [
-            "merge PR #42 to main · mark done · close agent tab · keep the branch",
+            "merge PR #42 to main · mark done · close agent tab · delete the branch",
             "don't merge · mark done · close agent tab · keep the branch and the PR open",
             "don't merge · mark done · keep everything",
         ]
@@ -1003,7 +1022,11 @@ fn a_task_in_the_project_folder_is_never_said_to_lose_anything() {
         unsaved.verdict_line(),
         "PR #42 is still open · 1 uncommitted file in the project folder (a.rs): left as they are"
     );
-    assert_eq!(texts(&CleanupPrompt::single(unsaved)), plain, "no merge");
+    assert_eq!(
+        texts(&CleanupPrompt::single(unsaved)),
+        plain("keep the branch"),
+        "no merge"
+    );
 
     let bulk = |rows: Vec<CleanupRow>| texts(&CleanupPrompt::bulk(rows, BulkCleanup::default()));
     assert_eq!(
@@ -1014,7 +1037,135 @@ fn a_task_in_the_project_folder_is_never_said_to_lose_anything() {
     let open = bulk(vec![in_place(open_pr(1, 42)), in_place(row(2))]);
     assert_eq!(
         open[0],
-        "merge PR #42 (T1) · mark all 2 done · close T1's and T2's agent tabs"
+        "merge PR #42 (T1) · mark all 2 done · delete T1's branch · \
+         close T1's and T2's agent tabs"
     );
     assert!(open.iter().all(|text| !text.contains("remove")), "{open:?}");
+}
+
+/// The branch and a local `main` two commits ahead, which has the branch or not.
+fn here(has_branch: bool) -> BranchHere {
+    BranchHere {
+        gone: false,
+        tip: Some("tip".into()),
+        checked_out: false,
+        base: Some(BaseHere {
+            name: "main".into(),
+            has_branch,
+            ahead: Some(Ahead {
+                upstream: "origin/main".into(),
+                commits: 2,
+            }),
+        }),
+    }
+}
+
+fn local(mut row: CleanupRow) -> CleanupRow {
+    row.here = here(false);
+    row
+}
+
+#[test]
+fn without_a_pull_request_m_merges_on_this_machine_and_says_what_is_not_pushed() {
+    let model = single(local(row(1)));
+    let text = body(&model, 110, 30);
+    for said in [
+        "Not merged into main · no pull request",
+        "main is 2 commits ahead of origin/main · m pushes nothing",
+        "m squash-merge into main · mark done · remove worktree, branch and agent pane",
+        "y don't merge · mark done · remove worktree and agent pane · keep the branch (not merged)",
+        "n don't merge · mark done · keep everything",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+
+    let offers = |row: CleanupRow| CleanupPrompt::single(row).can_merge_any();
+    let lookup = |lookup| {
+        let mut row = local(row(1));
+        row.pr.landed = Some(PrProbeResult { lookup, tip: None });
+        row
+    };
+    assert!(offers(lookup(Err(PrLookupError::Missing))));
+    assert!(offers(lookup(Err(PrLookupError::NoGithubRemote))));
+    assert!(offers(local(with_pr(
+        row(1),
+        7,
+        PrState::Closed,
+        "main",
+        true
+    ))));
+    // Nobody can tell whether one is open, or it is open into another branch.
+    assert!(!offers(lookup(Err(PrLookupError::NotLoggedIn))));
+    assert!(!offers(lookup(Err(PrLookupError::Failed(
+        "offline".into()
+    )))));
+    assert!(!offers(local(with_pr(
+        row(1),
+        7,
+        PrState::Open,
+        "dev",
+        true
+    ))));
+    assert!(!offers(row(1)), "no local base");
+    assert!(!offers(dirty(local(row(1)), &["a.rs"])));
+    let mut elsewhere = local(row(1));
+    elsewhere.inspected.as_mut().expect("record").env = Some(EnvId::of_device(Uuid::from_u128(9)));
+    assert!(
+        !offers(elsewhere),
+        "another machine merges what was approved"
+    );
+}
+
+#[test]
+fn a_branch_in_the_local_base_is_merged_before_it_is_pushed() {
+    let mut row = row(1);
+    row.here = here(true);
+    assert_eq!(row.verdict_line(), "Merged into main ✓");
+    // Nobody can say what the remote has: the card offers a merge, which has nothing left to do.
+    let mut offline = row.clone();
+    offline.unreachable_remote = Some("origin".into());
+    assert!(!offline.branch_deletable() && offline.merges_here());
+    let text = body(&single(row), 110, 30);
+    assert!(
+        text.contains("remove worktree, branch and agent pane"),
+        "{text}"
+    );
+    assert!(!text.contains(" m squash"), "{text}");
+}
+
+#[test]
+fn a_deleted_branch_is_not_mentioned() {
+    let mut row = in_rex(row(1));
+    row.in_place = true;
+    row.here.gone = true;
+    let text = body(&single(row.clone()), 110, 30);
+    assert!(text.contains("y mark done · close agent tab"), "{text}");
+    assert!(!text.contains("branch"), "{text}");
+    let prompt = CleanupPrompt::bulk(vec![row], BulkCleanup::default());
+    assert!(prompt
+        .options()
+        .iter()
+        .all(|it| !it.text.contains("branch")));
+}
+
+#[test]
+fn a_marked_set_says_what_m_merges_where() {
+    let mut folder = local(row(4));
+    folder.in_place = true;
+    folder.here.checked_out = true;
+    let rows = vec![open_pr(1, 42), local(row(2)), row(3), folder];
+    let options = CleanupPrompt::bulk(rows, BulkCleanup::default()).options();
+    assert_eq!(
+        options[0].text,
+        "merge PR #42 (T1) · merge T2 and T4 into main · \
+         mark T1 and T2 done, remove their worktrees, branches and agent panes · \
+         mark T3 done, remove its worktree and agent pane, keep its branch (not merged) · \
+         mark T4 done · switch the project folder to main · delete T4's branch · \
+         close T4's agent pane"
+    );
+    assert_eq!(
+        options[1].text,
+        "don't merge · mark all 4 done · remove T1's, T2's and T3's worktrees and agent panes · \
+         keep T1's, T2's, T3's and T4's branches · close T4's agent pane"
+    );
 }

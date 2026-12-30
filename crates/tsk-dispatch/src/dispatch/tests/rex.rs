@@ -2240,6 +2240,7 @@ fn rex_cleanup_never_removes_a_worktree_off_the_dispatch_path_rule() {
         project: project.clone(),
         record,
         refs: CleanupRefs::Cached,
+        merged_tip: None,
     };
     fs::write(root.join("rex.log"), "").expect("log");
     let error = clean_planned_with_host(&plan, HostKind::Rex, &mut host).expect_err("refused");

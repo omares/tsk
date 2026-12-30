@@ -883,6 +883,7 @@ impl<H: DispatchHost + Send + 'static> ExecServer<H> {
                     number: run.number,
                     project: allowed.project.clone(),
                     record: run.record.clone(),
+                    local: None,
                 };
                 let only = Some((*pr, head.as_str()));
                 merge_here(&mut self.host_of(run).0, &row, method_of(*way), only)
@@ -981,6 +982,7 @@ fn cleanup_of(run: &Run, project: PathBuf, refs: CleanupRefs) -> CleanupPlanRow 
         project,
         record: run.record.clone(),
         refs,
+        merged_tip: None,
     }
 }
 

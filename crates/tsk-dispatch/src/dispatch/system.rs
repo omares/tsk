@@ -4,6 +4,7 @@ pub(super) mod git;
 pub(super) mod herdr;
 pub(super) mod in_place;
 mod jobs;
+mod merge;
 pub(super) mod platform;
 mod terminal;
 
@@ -32,8 +33,8 @@ use super::{
     pr,
     reply::ReplyJob,
     review::{ReviewLaunchJob, ReviewLaunchRequest, ReviewPane},
-    rex, CreatedWorktree, DispatchHost, FoundAgent, HostKind, HostPlatform, MergeRow,
-    OpenSessionError, PaneAgent, PaneAnchor, PrLookup, PrProbe, PromptError, PullRequest,
+    rex, CreatedWorktree, DispatchHost, FoundAgent, HostKind, HostPlatform, LocalMerge, LocalPick,
+    MergeRow, OpenSessionError, PaneAgent, PaneAnchor, PrLookup, PrProbe, PromptError, PullRequest,
     RenameError, Reuse, RootPaneError, WorkspaceClosed,
 };
 
@@ -315,6 +316,20 @@ impl DispatchHost for SystemDispatchHost {
 
     fn leave_branch(&mut self, project: &Path, branch: &str, previous: &str) -> Result<(), String> {
         in_place::leave_branch(project, branch, previous)
+    }
+
+    fn leave_for_base(&mut self, project: &Path, record: &Dispatch) -> Result<(), String> {
+        self.leave_for_base_impl(project, record)
+    }
+
+    fn merge_locally(
+        &mut self,
+        project: &Path,
+        record: &Dispatch,
+        pick: &LocalPick,
+        method: MergeMethod,
+    ) -> Result<LocalMerge, String> {
+        self.merge_locally_impl(project, record, pick, method)
     }
 
     fn has_remote(&mut self, project: &Path) -> bool {

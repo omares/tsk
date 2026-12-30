@@ -60,6 +60,8 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `@claude`, `#auth`, `+atlas`, `=main`, and `>T202` are short forms of the quick-add tokens, for names the board knows.
 - Starting an unassigned task says that no agent was launched, and its row reads `no assignee` while it is started ([start](https://gettsk.sh/docs/dispatch/#what-a-start-does)).
 - Assigning an agent to a started task offers to launch it ([assign a started task](https://gettsk.sh/docs/dispatch/#assign-a-started-task)).
+- `m` on the cleanup card, or `--merge`, finishes a task without a pull request: it merges into your local base, never pushes, and cleans up ([merge](https://gettsk.sh/docs/dispatch/#merge-without-a-pull-request)).
+- Cleaning up a merged task in the project folder switches the folder back to the base and deletes the branch.
 
 ### Changed
 

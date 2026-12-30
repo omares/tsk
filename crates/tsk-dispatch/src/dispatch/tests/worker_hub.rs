@@ -61,6 +61,7 @@ fn the_system_host_lands_cleanup_inspections_and_wakes_the_hub() {
             operation_id: None,
         },
         refs: CleanupRefs::Cached,
+        merged_tip: None,
     };
     let batch = DispatchHost::begin_cleanup_inspections(&mut host, vec![plan], HostKind::Rex);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

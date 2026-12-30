@@ -115,6 +115,7 @@ impl DispatchHost for BulkHost {
         self.inspections += usize::from(host_kind.is_hosted());
         Ok(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: !self.missing.contains(&record.worktree),
             dirty: self.dirty.contains(&record.worktree),

@@ -1,7 +1,7 @@
 //! A task's branch in the project's own folder, for a dispatch without a worktree.
 //!
 //! One agent works in a repository's folder at a time, and nothing here touches uncommitted work:
-//! a switch refuses before it starts, and cleanup neither switches nor deletes.
+//! a switch refuses before it starts.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,7 +37,7 @@ pub(in crate::dispatch) fn is_project_folder(project: &Path, worktree: &Path) ->
 }
 
 /// The root of the checkout that `directory` is in, which a switch changes as a whole.
-fn checkout_root(directory: &Path) -> Option<PathBuf> {
+pub(super) fn checkout_root(directory: &Path) -> Option<PathBuf> {
     let root = git_process_output(directory, &["rev-parse", "--show-toplevel"]).ok()?;
     let path = String::from_utf8_lossy(&root.stdout).trim().to_string();
     let found = root.status.success() && !path.is_empty();
@@ -72,6 +72,9 @@ impl SystemDispatchHost {
         from: Option<&str>,
     ) -> Result<Option<String>, String> {
         self.refuse_held(project, task)?;
+        // A merge or a cleanup may be about to switch the same folder.
+        let root = checkout_root(project).ok_or("git cannot name the project's checkout")?;
+        let _held = self.hold_repository(&root)?;
         let head = head(project)?;
         if head == Head::Branch(branch.into()) {
             return Ok(None);
@@ -226,7 +229,7 @@ pub(super) fn uncommitted(project: &Path, branch: &str) -> Option<Vec<u8>> {
 }
 
 /// Commits that no branch and no tag has would be lost from sight.
-fn refuse_unnamed_commits(project: &Path, commit: &str) -> Result<(), String> {
+pub(super) fn refuse_unnamed_commits(project: &Path, commit: &str) -> Result<(), String> {
     let named = cleanup_query(
         project,
         &["for-each-ref", "--count=1", "--contains", commit],
@@ -253,12 +256,12 @@ fn refuse_changes(project: &Path, otherwise: &str) -> Result<(), String> {
 
 /// What is checked out.
 #[derive(Debug, PartialEq, Eq)]
-enum Head {
+pub(super) enum Head {
     Branch(String),
     Commit(String),
 }
 
-fn head(project: &Path) -> Result<Head, String> {
+pub(super) fn head(project: &Path) -> Result<Head, String> {
     // The whole name: a short one is another when a tag is called the same.
     let head = git_process_output(project, &["symbolic-ref", "--quiet", "HEAD"])?;
     match head.status.code() {
@@ -276,7 +279,7 @@ fn head(project: &Path) -> Result<Head, String> {
 
 /// Switch to `target`. It may write many files, so it finishes even when tsk exits meanwhile.
 /// Git would replace a file that it ignores without a word, such as a local `.env`.
-fn switch(project: &Path, args: &[&str], target: &str) -> Result<(), String> {
+pub(super) fn switch(project: &Path, args: &[&str], target: &str) -> Result<(), String> {
     let args = [&["switch", "--no-overwrite-ignore"], args].concat();
     let output = git_process_output_outliving_tsk(project, &args, REMOVAL_TIMEOUT, &mut |_| {})?;
     if output.status.success() {

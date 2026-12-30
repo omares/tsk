@@ -149,6 +149,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
             "dirty",
             CleanupInspection {
                 in_place: false,
+                here: Default::default(),
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -168,6 +169,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
             "unmerged",
             CleanupInspection {
                 in_place: false,
+                here: Default::default(),
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -187,6 +189,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
             "merged",
             CleanupInspection {
                 in_place: false,
+                here: Default::default(),
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -206,6 +209,7 @@ fn cleanup_guardrails_cover_dirty_unmerged_merged_and_missing_worktrees() {
             "missing",
             CleanupInspection {
                 in_place: false,
+                here: Default::default(),
                 unreachable_remote: None,
                 warning: None,
                 base_available: true,
@@ -349,6 +353,7 @@ fn cleanup_refuses_a_mismatched_removal_target_without_host_or_domain_mutation()
     let mut host = FakeHost {
         cleanup: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             warning: None,
             base_available: true,

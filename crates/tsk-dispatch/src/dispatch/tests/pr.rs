@@ -244,6 +244,7 @@ fn merge_row_for(state: &DomainState, id: Uuid) -> MergeRow {
             base_remote: Some("origin".into()),
             ..task.dispatch.clone().expect("dispatch")
         },
+        local: None,
     }
 }
 
@@ -436,6 +437,7 @@ fn merge_it(state: &DomainState, id: Uuid, project: &Path, host: &mut SystemDisp
             .get(id)
             .and_then(|task| task.dispatch.clone())
             .expect("record"),
+        local: None,
     };
     let outcome = pr::merge_row(host, &row, MergeMethod::Squash).expect("merged");
     assert_eq!(

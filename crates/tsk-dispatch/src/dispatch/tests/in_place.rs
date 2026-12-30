@@ -184,7 +184,7 @@ impl Drop for Folder {
 }
 
 #[test]
-fn a_dispatch_works_on_a_branch_in_the_project_folder_and_cleanup_only_closes_its_tab() {
+fn a_dispatch_works_on_a_branch_in_the_project_folder_and_cleanup_keeps_uncommitted_work() {
     let mut folder = Folder::new("in-place");
     let id = folder.task("Fix login", None);
     let preview = preview_prompt(
@@ -425,6 +425,8 @@ fn a_task_on_its_own_branch_still_refuses_beside_another() {
     let first = folder.task("First", None);
     let second = folder.task("Second", None);
     folder.dispatch(first, false).expect("first");
+    // Unmerged work, so its branch stays.
+    folder.git(&["commit", "-q", "--allow-empty", "-m", "work"]);
     folder.clean(first);
     folder.dispatch(second, false).expect("second");
     folder.git(&["switch", "-q", "tsk/t1-first"]);

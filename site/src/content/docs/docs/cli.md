@@ -604,18 +604,20 @@ tsk status T12 started --reply "Use the v2 endpoint" --send
 | Flag | Meaning |
 | --- | --- |
 | `--clean` | After done, [clean](#clean) the task's dispatch. With none, it prints `nothing to clean`. A cleanup refusal exits 1 and leaves the task done |
-| `--merge` | First merge the task's pull request, then set done and clean |
+| `--merge` | First merge the task's pull request, or its branch on this machine when it has none. Then set done and clean |
 
 `--merge` runs `gh pr merge` on the task's branch with the method set under `[merge]` in [`config.toml`](/docs/storage/#configuration). It never passes `--admin`, `--auto`, or `--delete-branch`, and it marks the task done only once GitHub shows the pull request merged. The first line names it: `merged T12 pull request #42 (squash)`. More in [merge the pull request](/docs/dispatch/#merge-the-pull-request).
+
+Without a pull request, `--merge` merges the branch into the local base and pushes nothing. The first line is then `merged T12 into main (squash) · main is 3 commits ahead of origin/main`. More in [merge without a pull request](/docs/dispatch/#merge-without-a-pull-request).
 
 | Refusal | When | Changed |
 | --- | --- | --- |
 | `not-dispatched`, `already-cleaned`, `dirty-worktree` | No live dispatch, or uncommitted changes in its worktree | Nothing |
-| `gh-unavailable` | `gh` missing or not logged in, or no GitHub remote | Nothing |
-| `no-pr`, `pr-not-open` | No pull request for the branch, or it is not open | Nothing |
+| `gh-unavailable` | `gh` is not logged in or failed. Also when it is missing or there is no GitHub remote, and there is no local base to merge into | Nothing |
+| `no-pr`, `pr-not-open` | No pull request for the branch and no local base to merge into, or the pull request is merged already | Nothing |
 | `pr-base-mismatch` | The pull request targets another branch than the dispatch base | Nothing |
 | `merge-config` | The `[merge]` setting is invalid | Nothing |
-| `merge-failed` | GitHub refused, the head is not the local branch tip, or a merge queue only accepted it | Nothing |
+| `merge-failed` | GitHub refused, the head is not the local branch tip, or a merge queue only accepted it. On this machine: a conflict, a failing Git hook, or uncommitted files where the base is checked out | Nothing |
 
 Cleanup and task refusals from [`tsk clean`](#clean) also apply ([exit contract](#exit-contract)).
 
@@ -940,13 +942,13 @@ tsk clean <task> [--merge] [--json] [--compact] [--state-dir <dir>]
 
 | Flag | Meaning |
 | --- | --- |
-| `--merge` | First merge the task's pull request, then set done and clean, as [`tsk status T12 done --merge`](#done) does |
+| `--merge` | First merge the task's pull request, or its branch on this machine when it has none. Then set done and clean, as [`tsk status T12 done --merge`](#done) does |
 | `--json` | Print the result as one JSON object |
 | `--compact` | With `--json`: leave out null and empty fields |
 
 - Uncommitted changes refuse with `dirty-worktree` and nothing is touched.
 - A dispatch made in the other host (Herdr or Rex) refuses with `other-host`. Clean it up from that host.
-- The branch is deleted only when it is merged into the recorded base. With `gh`, a pull request merged at the branch tip counts too. Otherwise the branch stays and the output says why.
+- The branch is deleted only when it is merged into the recorded base, or into your local branch of that name. With `gh`, a pull request merged at the branch tip counts too. Otherwise the branch stays and the output says why.
 - A worktree already gone counts as cleaned.
 - What an [interrupted launch](/docs/dispatch/#interrupted-launches) left is cleaned like any dispatch.
 - A dispatch on another machine is cleaned there, once you [approve](#approve) it. Without approval, or with that machine out of reach, it refuses with `host-failed` and nothing changes.
@@ -958,11 +960,11 @@ Output is one line: `cleaned T12: worktree <path> (removed), branch <name> (kept
 | Field | Value |
 | --- | --- |
 | `number`, `title` | The task |
-| `worktree` | `path`, and `outcome`: `removed` or `missing` |
-| `branch` | `name`, `outcome` (`removed` or `kept`), and `reason` for a kept branch |
+| `worktree` | `path`, and `outcome`: `removed`, `missing`, or `kept` for the project folder |
+| `branch` | `name`, `outcome` (`removed`, `kept`, or `missing` when it was deleted before), and `reason` for a kept branch |
 | `workspace` | The dispatch's Herdr workspace, or Rex tab or pane: `id`, and `outcome`: `removed`, `kept`, or `missing` |
 | `warning` | A failed fetch, or a workspace the host would not close; `null` otherwise |
-| `merge` | With `--merge`: `pr`, `url`, `method`, and `remote_branch` (`kept`, `deleted`, or `null`) |
+| `merge` | With `--merge`: `pr`, `url`, `method`, and `remote_branch` (`kept`, `deleted`, or `null`). For a merge on this machine `pr` and `url` are `null`, and `into`, `ahead`, and `upstream` say what is not pushed |
 | `status` | With `--merge`: `done` |
 
 When a step after the merge fails, `--merge --json` prints `number`, `merge`, `status`, and `error`. `status` is `null` when done was not saved. `error` has `stage` (`done` or `cleanup`), `code`, and `message`.

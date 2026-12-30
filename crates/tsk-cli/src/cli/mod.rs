@@ -474,10 +474,10 @@ fn run_clean(args: Vec<String>, context: &InvocationContext) -> CliOutput {
     }
 }
 
-/// Both `--merge` forms: merge the task's pull request first, and only once GitHub shows it
-/// merged set the task done, then clean its dispatch. A refusal before the merge changes
+/// Both `--merge` forms: merge the task's pull request first, or without one its branch on this
+/// machine, and only once it is merged set the task done, then clean its dispatch. A refusal before the merge changes
 /// nothing. After it, a done-save failure (exit 3) or a cleanup refusal (exit 1) still
-/// reports what merged, in `--json` too: the PR is merged whatever follows.
+/// reports what merged, in `--json` too: it is merged whatever follows.
 pub fn merge_done_clean_with_host(
     task: parser::TaskAddress,
     state_dir: std::path::PathBuf,
@@ -538,7 +538,8 @@ pub fn merge_done_clean_with_host(
         output.stderr.push('\n');
     }
     share_fetch_window(&Some(state_dir.clone()));
-    match clean::run_with_host(task, Some(state_dir), host_kind, host) {
+    let merged_tip = merged.outcome.tip_merged_here().map(str::to_string);
+    match clean::run_with_host(task, Some(state_dir), merged_tip, host_kind, host) {
         Ok(result) => output
             .stdout
             .push_str(&presenter::cleaned_merged(result, Some(&merged), json).stdout),

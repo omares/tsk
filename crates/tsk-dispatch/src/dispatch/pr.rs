@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{BranchDeletion, BranchRetentionReason, DispatchHost, HostKind};
+use super::{merge_task, BranchRetentionReason, DispatchHost, HostKind, LocalPick, TaskMerge};
 use crate::agents::MergeMethod;
 use crate::domain::Dispatch;
 use crate::worker_hub::{WorkerEvent, WorkerWaker};
@@ -25,13 +25,21 @@ const GH_MERGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Longest one row of a board `m` can take: the lookup, the merge, the lookup confirming it,
 /// the repository's branch-deletion setting, and the remote-branch checks with their waits. A
-/// quit waits this long per merging row, then for cleanup.
-pub const MERGE_ROW_BOUND: Duration = Duration::from_secs(
-    3 * GH_VIEW_TIMEOUT.as_secs()
+/// merge on this machine gets as long as its hooks reasonably take. A quit waits this long per
+/// merging row, then for cleanup.
+pub const MERGE_ROW_BOUND: Duration = Duration::from_secs({
+    let pull_request = 3 * GH_VIEW_TIMEOUT.as_secs()
         + GH_MERGE_TIMEOUT.as_secs()
         + (REMOTE_DELETE_WAITS.len() as u64 + 1) * crate::git_base::NETWORK_TIMEOUT.as_secs()
-        + 2,
-);
+        + 2;
+    if pull_request > LOCAL_MERGE_SECS {
+        pull_request
+    } else {
+        LOCAL_MERGE_SECS
+    }
+});
+
+const LOCAL_MERGE_SECS: u64 = 5 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrState {
@@ -101,6 +109,16 @@ pub enum MergeRefusal {
 }
 
 impl MergeRefusal {
+    /// There is no pull request to merge, so the branch may be merged on this machine
+    /// ([`super::without_pull_request`]).
+    pub fn allows_a_local_merge(&self) -> bool {
+        match self {
+            Self::NoPr | Self::NotOpen(PrState::Closed) => true,
+            Self::GhUnavailable(error) => super::without_pull_request(&Err(error.clone())),
+            Self::NotOpen(_) | Self::BaseMismatch { .. } => false,
+        }
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::GhUnavailable(_) => "gh-unavailable",
@@ -161,17 +179,17 @@ pub fn mergeable<'a>(
     Ok(pr)
 }
 
-/// A branch whose ancestry reads unmerged: delete it only when GitHub says its PR merged into
-/// the recorded base and the PR's head is exactly the branch's tip (a squash or rebase merge
-/// leaves no ancestry). Without an answer from gh, this is today's `not merged`. A PR merged
-/// into another branch keeps the branch, and the second value names that branch.
-pub fn pr_merged_deletion(
+/// A branch whose ancestry reads unmerged: the tip to delete it at, only when GitHub says its PR
+/// merged into the recorded base and the PR's head is exactly that tip (a squash or rebase merge
+/// leaves no ancestry). Without an answer from gh, this is `not merged`. A PR merged into another
+/// branch keeps the branch, and the second value names that branch.
+pub(super) fn pr_merged_tip(
     host: &mut impl DispatchHost,
     project: &Path,
     record: &Dispatch,
-) -> Result<(BranchDeletion, Option<String>), String> {
+) -> Result<String, (BranchRetentionReason, Option<String>)> {
     let branch = record.branch.as_str();
-    let kept = |reason| Ok((BranchDeletion::Kept(reason), None));
+    let kept = |reason| Err((reason, None));
     let Ok(Some(pr)) = host.pull_request(project, branch) else {
         return kept(BranchRetentionReason::NotMerged);
     };
@@ -179,15 +197,10 @@ pub fn pr_merged_deletion(
         return kept(BranchRetentionReason::NotMerged);
     }
     if record_base_branch(record).as_deref() != Some(pr.base.as_str()) {
-        return Ok((
-            BranchDeletion::Kept(BranchRetentionReason::PrMergedIntoOtherBase),
-            Some(pr.base),
-        ));
+        return Err((BranchRetentionReason::PrMergedIntoOtherBase, Some(pr.base)));
     }
     match host.branch_tip(project, branch) {
-        Ok(Some(tip)) if tip == pr.head_oid => host
-            .delete_branch_at_tip(project, branch, &tip)
-            .map(|deletion| (deletion, None)),
+        Ok(Some(tip)) if tip == pr.head_oid => Ok(tip),
         Ok(Some(_)) => kept(BranchRetentionReason::PrMergedNewerCommits),
         Ok(None) => kept(BranchRetentionReason::BranchUnavailable),
         Err(_) => kept(BranchRetentionReason::NotMerged),
@@ -201,6 +214,8 @@ pub struct MergeRow {
     pub number: u64,
     pub project: std::path::PathBuf,
     pub record: Dispatch,
+    /// Merge the branch on this machine, at this commit, instead of a pull request.
+    pub local: Option<LocalPick>,
 }
 
 /// A merged PR: which one, how, and whether the method's merge left its branch on the remote.
@@ -425,7 +440,7 @@ pub(super) fn probe_here(
 
 #[derive(Debug, Default)]
 struct MergeJobState {
-    results: Vec<Option<Result<MergeOutcome, MergeError>>>,
+    results: Vec<Option<Result<TaskMerge, MergeError>>>,
     settled: bool,
     /// Told whenever a row lands or the job settles.
     waker: WorkerWaker,
@@ -460,7 +475,7 @@ impl MergeJob {
         }
     }
 
-    pub fn finish(&self, index: usize, result: Result<MergeOutcome, MergeError>) {
+    pub fn finish(&self, index: usize, result: Result<TaskMerge, MergeError>) {
         let waker = self.0.lock().ok().map(|mut state| {
             if let Some(slot) = state.results.get_mut(index) {
                 *slot = Some(result);
@@ -479,7 +494,7 @@ impl MergeJob {
     }
 
     /// Every row's result once all landed; `None` while merges run or the worker holds the lock.
-    pub fn results(&self) -> Option<Vec<Result<MergeOutcome, MergeError>>> {
+    pub fn results(&self) -> Option<Vec<Result<TaskMerge, MergeError>>> {
         let state = self.0.try_lock().ok()?;
         if !state.settled {
             return None;
@@ -496,7 +511,7 @@ pub fn run_merge_job(
     host: &mut impl DispatchHost,
 ) {
     for (index, row) in rows.iter().enumerate() {
-        job.finish(index, merge_row(host, row, method));
+        job.finish(index, merge_task(host, row, method));
     }
     job.settle();
 }

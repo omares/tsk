@@ -722,6 +722,7 @@ pub(super) fn profiles_from(config: &str) -> AgentProfiles {
 pub(super) fn clean_inspection() -> CleanupInspection {
     CleanupInspection {
         in_place: false,
+        here: Default::default(),
         unreachable_remote: None,
         warning: None,
         base_available: true,

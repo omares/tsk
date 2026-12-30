@@ -12,11 +12,12 @@ use super::super::{
         BranchDeletion, BranchRetentionReason, CleanupInspection, MergeVerdict, RemovalState,
     },
     host::{self, herdr_worktree_directory, worktree_path},
-    HostKind, SystemDispatchHost,
+    BranchHere, HostKind, SystemDispatchHost,
 };
 use super::{
     herdr::command_failure,
     in_place::{self, is_project_folder},
+    merge::branch_here,
     platform::restore_checked_aside,
     REMOVAL_TIMEOUT,
 };
@@ -270,8 +271,23 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
     let worktree = Path::new(&dispatch.worktree);
     // Before anything that repairs or removes a worktree: this one is the project itself.
     if is_project_folder(project, worktree) {
-        let verdict = merge_verdict(project, dispatch, None, probes).ok();
+        let failure = fetch.then(|| fetch_base(project, dispatch)).flatten();
+        let verdict = merge_verdict(project, dispatch, failure, probes).ok();
         let uncommitted = in_place::uncommitted(project, &dispatch.branch);
+        // Without a repository there is nothing to say about a branch.
+        let entries = git_worktree_entries(project).unwrap_or_default();
+        let own = in_place::checkout_root(project);
+        let branch_ref = format!("refs/heads/{}", dispatch.branch);
+        let (own, elsewhere): (Vec<_>, Vec<_>) = entries
+            .iter()
+            .filter(|(_, branch)| branch.as_deref() == Some(branch_ref.as_str()))
+            .partition(
+                |(path, _)| matches!((path, &own), (Some(path), Some(own)) if same_path(path, own)),
+            );
+        let here = BranchHere {
+            checked_out: !own.is_empty(),
+            ..branch_here(project, dispatch).unwrap_or_default()
+        };
         return Ok(CleanupInspection {
             worktree_exists: true,
             target_matches: true,
@@ -280,8 +296,11 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
             dirty: uncommitted.as_ref().is_none_or(|files| !files.is_empty()),
             dirty_files: porcelain_paths(&uncommitted.unwrap_or_default()),
             branch_merged: verdict.as_ref().is_some_and(|it| it.branch_merged),
-            base_available: verdict.is_some_and(|it| it.base_available),
-            ..CleanupInspection::default()
+            base_available: verdict.as_ref().is_some_and(|it| it.base_available),
+            checked_out_elsewhere: !elsewhere.is_empty(),
+            warning: verdict.as_ref().and_then(|it| it.warning.clone()),
+            unreachable_remote: verdict.and_then(|it| it.unreachable_remote),
+            here,
         });
     }
     restore_checked_aside(worktree)?;
@@ -305,6 +324,7 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
         return Ok(CleanupInspection {
             target_matches: true,
             workspace_exists: host_kind.workspace_open_on(cli, dispatch, &worktree_path),
+            here: branch_here(project, dispatch).unwrap_or_default(),
             ..CleanupInspection::default()
         });
     }
@@ -329,15 +349,14 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
         });
     }
     let status = worktree_status(worktree)?;
-    let fetch_failure = if fetch {
-        dispatch.base_remote.clone().and_then(|remote| {
-            crate::git_base::fetch_remote(project, &remote)
-                .err()
-                .map(|reason| (remote, reason))
-        })
-    } else {
-        None
-    };
+    let here = branch_here(project, dispatch)?;
+    if here.gone {
+        // No branch keeps what was committed there without one.
+        if let Some(commit) = commit_of(worktree, "HEAD")? {
+            in_place::refuse_unnamed_commits(worktree, &commit)?;
+        }
+    }
+    let fetch_failure = fetch.then(|| fetch_base(project, dispatch)).flatten();
     let MergeVerdict {
         branch_merged,
         base_available,
@@ -349,6 +368,7 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
         host_kind.worktree_workspace(cli, project, dispatch, &worktree_path)?;
     Ok(CleanupInspection {
         in_place: false,
+        here,
         warning,
         unreachable_remote,
         base_available,
@@ -360,6 +380,13 @@ pub(in crate::dispatch) fn system_inspect_cleanup(
         workspace_exists,
         target_matches: workspace_matches,
     })
+}
+
+/// Fetch the recorded base's remote: which one could not be reached, and why.
+fn fetch_base(project: &Path, dispatch: &Dispatch) -> Option<(String, String)> {
+    let remote = dispatch.base_remote.clone()?;
+    let failed = crate::git_base::fetch_remote(project, &remote).err()?;
+    Some((remote, failed))
 }
 
 /// The uncommitted files of a checkout, untracked ones included, as `git status --porcelain` lists
@@ -389,7 +416,7 @@ pub(super) fn commit_of(project: &Path, reference: &str) -> Result<Option<String
 
 /// The paths in `git status --porcelain` output: the text after each two-letter status, and
 /// a rename's new name.
-fn porcelain_paths(stdout: &[u8]) -> Vec<String> {
+pub(super) fn porcelain_paths(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
         .lines()
         .filter_map(|line| line.get(3..))
@@ -430,6 +457,10 @@ pub(super) fn merge_verdict(
             match merged.status.code() {
                 Some(0) => true,
                 Some(1) => false,
+                // A deleted branch has nothing left to confirm.
+                _ if commit_of(project, &format!("refs/heads/{}", dispatch.branch))?.is_none() => {
+                    false
+                }
                 _ => return Err(command_failure("git merge-base", &merged)),
             }
         } else {

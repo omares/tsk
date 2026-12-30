@@ -286,6 +286,7 @@ impl DispatchHost for FakeHost {
         }
         Ok(crate::dispatch::CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

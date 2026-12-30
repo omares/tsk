@@ -11,6 +11,7 @@ use std::time::Duration;
 use crate::domain::{AgentHost, Dispatch};
 
 use super::{
+    local_merge::BranchHere,
     route::other_host,
     system::{git::CLEANUP_QUERY_TIMEOUT, REMOVAL_TIMEOUT},
 };
@@ -47,10 +48,13 @@ pub struct CleanupInspection {
     /// The recorded path is a non-root worktree registered to the project, and any Herdr
     /// workspace selected by id names that same checkout.
     pub target_matches: bool,
-    /// The dispatch works in the project's own folder: cleanup closes its workspace, and neither
-    /// removes the folder nor deletes the branch.
+    /// The dispatch works in the project's own folder: cleanup never removes it, and switches it
+    /// back to the base only to delete a merged branch.
     #[serde(default)]
     pub in_place: bool,
+    /// The branch and its base in this repository.
+    #[serde(default)]
+    pub here: BranchHere,
 }
 
 /// Longest a board `y` waits for its card's background merged check: the bounded fetch
@@ -117,7 +121,7 @@ impl MergeCheck {
 pub enum WorktreeCleanup {
     Removed,
     Missing,
-    /// The project's own folder, left as it is.
+    /// The project's own folder, which stays.
     InPlace,
 }
 
@@ -163,6 +167,8 @@ pub enum WorkspaceCleanup {
 pub enum BranchCleanup {
     Removed,
     Kept,
+    /// Deleted already when cleanup looked.
+    Gone,
 }
 
 /// Why a branch was retained, independently of the worktree cleanup outcome.
@@ -192,7 +198,8 @@ pub enum BranchRetentionReason {
     /// GitHub merged the branch's PR into another branch than the recorded base; the
     /// cleanup result's `remote` names that branch.
     PrMergedIntoOtherBase,
-    /// The dispatch worked in the project's own folder, whose branches are the user's.
+    /// The project's own folder still has the branch checked out: it has uncommitted changes, or
+    /// it could not be switched to the base.
     InPlace,
 }
 
@@ -225,7 +232,7 @@ impl BranchRetentionReason {
             Self::Advanced => "branch changed during cleanup".into(),
             Self::NoRecordedBase => "no recorded base; branch retained".into(),
             Self::MissingWorktree => "worktree already missing; branch retained".into(),
-            Self::InPlace => "in the project folder, which cleanup leaves as it is".into(),
+            Self::InPlace => "still checked out in the project folder".into(),
             Self::BranchUnavailable => "branch no longer available".into(),
             Self::AncestryCheckTimedOut => {
                 "ancestry check timed out after the worktree was removed; branch retained".into()
@@ -294,7 +301,9 @@ impl CleanupResult {
         Some(match (self.worktree, self.branch) {
             (WorktreeCleanup::InPlace, _) => return None,
             (WorktreeCleanup::Missing, _) => CleanupOutcome::Missing,
-            (WorktreeCleanup::Removed, BranchCleanup::Removed) => CleanupOutcome::Removed,
+            (WorktreeCleanup::Removed, BranchCleanup::Removed | BranchCleanup::Gone) => {
+                CleanupOutcome::Removed
+            }
             (WorktreeCleanup::Removed, BranchCleanup::Kept) => CleanupOutcome::BranchKept,
         })
     }

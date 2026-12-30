@@ -528,6 +528,7 @@ fn measure_merge_then_clean_with_delete_branch_on_merge_off() {
         number,
         project: preview.project,
         record: preview.record,
+        local: None,
     };
     let outcome = pr::merge_row(&mut host, &row, MergeMethod::Squash).expect("merged");
     assert_eq!(outcome.remote_branch_left, Some(true));

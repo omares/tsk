@@ -9,7 +9,7 @@ use crate::cli::edit::EditResult;
 use crate::cli::status::StatusResult;
 use crate::cli::steps::StepsResult;
 use crate::cli::CliOutput;
-use crate::dispatch::DispatchResult;
+use crate::dispatch::{DispatchResult, TaskMerge};
 use crate::domain::{HumanStatus, TaskName};
 use crate::text::terminal_text;
 
@@ -288,7 +288,20 @@ pub fn merge_partial_json(
 }
 
 pub(super) fn merge_json(merged: &crate::cli::clean::Merged) -> serde_json::Value {
-    let outcome = &merged.outcome;
+    let outcome = match &merged.outcome {
+        TaskMerge::PullRequest(outcome) => outcome,
+        TaskMerge::Here(merge) => {
+            return serde_json::json!({
+                "pr": null,
+                "url": null,
+                "method": merge.method.name(),
+                "remote_branch": null,
+                "into": merge.base,
+                "ahead": merge.ahead.as_ref().map(|ahead| ahead.commits),
+                "upstream": merge.ahead.as_ref().map(|ahead| &ahead.upstream),
+            })
+        }
+    };
     serde_json::json!({
         "pr": outcome.pr.number,
         "url": outcome.pr.url,

@@ -344,7 +344,7 @@ pub fn clean_help() -> CliOutput {
                 &[
                     (
                         "--merge",
-                        "first merge the task's pull request with gh, then set it done and clean",
+                        "first merge the task's pull request with gh, or without one its branch on this machine, then set it done and clean",
                     ),
                     ("--state-dir <dir>", "use another board store"),
                 ],
@@ -419,7 +419,7 @@ pub fn status_help() -> CliOutput {
                     ("--clean", "then clean its dispatch, if it has a live one"),
                     (
                         "--merge",
-                        "first merge its pull request with gh, then set done and clean",
+                        "first merge its pull request with gh, or without one its branch on this machine, then set done and clean",
                     ),
                 ],
             ),

@@ -289,7 +289,8 @@ pub(in crate::app) fn confirm_cleanup_and_save(
     record_notice_dismissals_without_blocking_persist(store, domain);
 }
 
-/// Cleanup card `m`: merge each listed open pull request with gh, off the event loop. Nothing
+/// Cleanup card `m`: merge each listed open pull request with gh, and each branch without one
+/// into its base on this machine, off the event loop. Nothing
 /// about the tasks changes until the merges land ([`land_cleanup_merges_with_host`]); an
 /// invalid `[merge]` setting merges nothing and says why on the card.
 pub(in crate::app) fn begin_cleanup_merges(
@@ -325,6 +326,17 @@ pub(in crate::app) fn begin_cleanup_merges(
                     number: row.number,
                     project,
                     record: record.clone(),
+                    local: row
+                        .here
+                        .tip
+                        .clone()
+                        .filter(|_| row.merges_here())
+                        .map(|tip| {
+                            let title = domain
+                                .get(row.task_id)
+                                .map_or(String::new(), |task| task.title.clone());
+                            dispatch::LocalPick { tip, title }
+                        }),
                 });
             }
             _ => row.pr.merge_failed = Some(CleanupError::DispatchChanged.reason()),
@@ -403,10 +415,19 @@ fn land_cleanup_merges_on(
         let identifier = format!("T{}", row.number);
         match result {
             Ok(outcome) => {
-                report.merged.push(crate::ui::board::MergedPr {
-                    identifier,
-                    pr: format!("PR #{} ({})", outcome.pr.number, outcome.method.name()),
-                    remote_left: outcome.remote_branch_left,
+                report.merged.push(match &outcome {
+                    dispatch::TaskMerge::PullRequest(outcome) => crate::ui::board::MergedPr {
+                        identifier,
+                        what: format!("PR #{} ({})", outcome.pr.number, outcome.method.name()),
+                        remote_left: outcome.remote_branch_left,
+                        ahead: None,
+                    },
+                    dispatch::TaskMerge::Here(merge) => crate::ui::board::MergedPr {
+                        identifier,
+                        what: format!("into {} ({})", merge.base, merge.method.name()),
+                        remote_left: None,
+                        ahead: merge.ahead.as_ref().map(|ahead| ahead.line(&merge.base)),
+                    },
                 });
                 // The run fetches the base itself; the card's pre-merge check is moot.
                 row.merge_check = None;

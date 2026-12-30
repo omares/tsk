@@ -136,8 +136,8 @@ On a branch in the project folder:
 - One task works at a time in a repository. Another launch refuses and names the task, until that one is done and its agent has ended, or it is cleaned up.
 - A launch refuses while the folder has uncommitted or untracked files, or commits that are on no branch. Nothing is stashed.
 - `tsk diff` and a reviewer need the task's branch to be checked out.
-- Cleanup closes the agent's workspace, tab, or pane. The folder, its files, and every branch stay as they are, and the task's branch stays checked out.
-- `m` on the cleanup card still merges the task's pull request, once its work is committed.
+- Cleanup closes the agent's workspace, tab, or pane. Once the task's branch is merged, it also switches the folder back to the base and deletes the branch. Until then, or with uncommitted files, the folder and the branch stay as they are.
+- `m` on the cleanup card merges the task once its work is committed.
 - A relaunch switches the folder back to the task's branch.
 
 A task on [another machine](#on-another-machine) always gets a worktree.
@@ -468,8 +468,12 @@ The card opens once tsk has checked the worktree, which runs in the background. 
 | --- | --- |
 | Open pull request | `m` merges it ([below](#merge-the-pull-request)). `y` keeps the branch and pull request. `n` keeps everything |
 | Merged, such as `Merged into main ✓` | `y` removes the worktree, branch, and workspace, tab, or pane; `n` keeps everything |
-| Not merged, or the merge cannot be confirmed | `y` removes the worktree and workspace, tab, or pane, and keeps the branch; `n` keeps everything |
+| Not merged, no pull request | `m` [merges on this machine](#merge-without-a-pull-request). `y` removes the worktree and workspace, tab, or pane, and keeps the branch. `n` keeps everything |
+| Not merged otherwise, or the merge cannot be confirmed | `y` and `n` as above |
+| Branch already deleted | `y` removes the worktree and closes the workspace, tab, or pane; `n` keeps everything |
 | Uncommitted files in the worktree | Only `n`: commit or discard them first to tidy up |
+
+For a task in the [project folder](#worktree-or-branch), the folder is switched back to the base instead of removed.
 
 Every option marks the task done, and options that do not apply are left out. Without the GitHub CLI (`gh`) logged in, the card never mentions a pull request.
 
@@ -482,13 +486,13 @@ The task is marked done at once. Cleanup runs in the background while the board 
 - A worktree that is already gone is marked cleaned without a card, and its branch is kept. Inside Herdr or Rex, its workspace, tab, or pane closes.
 - Done tasks, archived tasks, and archived project views complete without a card.
 
-Completion is one save and one undo step, saved before any worktree is touched. `ctrl+u` reverts the status. It cannot un-merge a pull request or restore a removed worktree.
+Completion is one save and one undo step, saved before any worktree is touched. `ctrl+u` reverts the status. It cannot undo a merge or restore a removed worktree.
 
 ### What cleanup removes
 
 Cleanup closes the dispatch's Herdr workspace, Rex tab, or pane, and removes its worktree. It never closes your other tabs or panes, or your Rex session unless it is a [dispatch made before tabs](#names) holding only that task's agent.
 
-In Rex, and for an agent in a Herdr [pane](#tab-or-pane), cleanup removes only a worktree Git lists at the recorded path, inside the folder dispatch names for the branch. It deletes the branch only when merged into the recorded base:
+In Rex, and for an agent in a Herdr [pane](#tab-or-pane), cleanup removes only a worktree Git lists at the recorded path, inside the folder dispatch names for the branch. It deletes the branch only when merged into the recorded base, or into your local branch of that name:
 
 - It fetches the base first, so a merge on GitHub counts without a local pull. Right after `m` or `--merge`, it reuses the merge's pull request check and skips the fetch.
 - A squash or rebase merge leaves no Git ancestry, so with `gh` logged in, cleanup asks GitHub. It deletes the branch only when the pull request merged into the recorded base and its head is exactly the local branch tip.
@@ -521,7 +525,7 @@ Each option line names the tasks it touches. What each key does to each task:
 
 | Key | Open pull request | Merged | Not merged | Uncommitted |
 | --- | --- | --- | --- | --- |
-| `m` | Merge, done, full tidy | Done, full tidy | Done, tidy | Unchanged |
+| `m` | Merge, done, full tidy | Done, full tidy | Without a pull request: merge, done, full tidy. Else done, tidy | Unchanged |
 | `y` | Done, tidy | Done, full tidy | Done, tidy | Unchanged |
 | `n` | Done | Done | Done | Done |
 
@@ -542,6 +546,44 @@ The method comes from [`[merge]` in `config.toml`](/docs/storage/#configuration)
 - When the merge fails, nothing changes, and the card shows gh's reason.
 
 Quitting waits for a running merge. On a marked set, `m` merges each open pull request in turn, and one failure never stops the others. From a script, use [`tsk status T12 done --merge`](/docs/cli/#status).
+
+## Merge without a pull request
+
+When a task has no pull request, `m` merges its branch into the base on this machine, marks the task done, and cleans up. The card shows what is not pushed yet:
+
+```text
+Not merged into main · no pull request
+main is 2 commits ahead of origin/main · m pushes nothing
+
+▸ m  merge into main · mark done · remove worktree, branch and agent pane
+  y  don't merge · mark done · remove worktree and agent pane · keep the branch (not merged)
+  n  don't merge · mark done · keep everything
+```
+
+The base is your local branch, such as `main` for a task based on `origin/main`. The [merge method](/docs/storage/#merge-method) applies here too:
+
+| Method | What lands on the base |
+| --- | --- |
+| `merge` | The task's commits and a merge commit |
+| `squash` | One commit. It has the message of the task's only commit, or the task's title and a list of its commits |
+| `rebase` | The task's commits on top of the base, without a merge commit |
+
+The merge runs where the base is checked out. When it is checked out nowhere, tsk uses a temporary worktree. A task in the project folder switches the folder to the base first.
+
+These stop the merge. The attempt is undone, the task keeps its status, and the card shows the reason:
+
+- a conflict,
+- a Git hook that fails,
+- uncommitted or untracked files where the base is checked out,
+- an ignored file there that the merge would replace,
+- commits added to the task's branch since the card opened.
+
+tsk never pushes the merge and runs no tests of its own. `m` is not offered:
+
+- without a local branch of the base,
+- while a pull request into another branch is open,
+- when `gh` cannot say whether there is a pull request,
+- for a task on [another machine](#on-another-machine).
 
 ## Windows (preview)
 

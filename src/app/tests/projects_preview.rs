@@ -800,6 +800,7 @@ fn projects_preview_inert_click_disarms_the_right_seat_cleanup_card_double_click
         .expect("right seat task");
     let row = CleanupRow {
         in_place: false,
+        here: Default::default(),
         merge_check: None,
         check_failed: false,
         pr: crate::ui::board::CleanupPr::default(),

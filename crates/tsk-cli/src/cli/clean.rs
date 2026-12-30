@@ -15,15 +15,23 @@ pub fn run(
 ) -> Result<CleanupResult, CleanupError> {
     let state_dir = context.state_dir(state_dir);
     let (state_dir, mut host) = crate::cli::dispatch::system_host(Some(state_dir), context);
-    run_with_host(target, Some(state_dir), context.host_kind(), &mut host)
+    run_with_host(
+        target,
+        Some(state_dir),
+        None,
+        context.host_kind(),
+        &mut host,
+    )
 }
 
 /// Clean one dispatch, saving its marker only after host cleanup succeeds. A removal takes up to
 /// minutes, so the marker goes on the task as it is by then ([`dispatch::save_cleaned`]). A
 /// launch that was interrupted before its record saved is recorded first, then cleaned.
+/// `merged_tip` is the commit of its branch that was just merged on this machine.
 pub fn run_with_host(
     target: TaskAddress,
     state_dir: Option<PathBuf>,
+    merged_tip: Option<String>,
     host_kind: HostKind,
     host: &mut impl DispatchHost,
 ) -> Result<CleanupResult, CleanupError> {
@@ -34,7 +42,8 @@ pub fn run_with_host(
         .map_err(|error| CleanupError::Store(error.to_string()))?;
     let id = common::find_task_id(&state, target).ok_or(CleanupError::UnknownTask)?;
     dispatch::record_interrupted(&store, &mut state, id, host_kind, host)?;
-    let plan = dispatch::cleanup_plan(&state, id, dispatch::CleanupRefs::Fetch)?;
+    let mut plan = dispatch::cleanup_plan(&state, id, dispatch::CleanupRefs::Fetch)?;
+    plan.merged_tip = merged_tip;
     let result = dispatch::clean_planned_with_host(&plan, host_kind, host)?;
     dispatch::save_cleaned(&store, &mut state, id, &plan.record, result.outcome())
         .map_err(|error| CleanupError::Store(error.to_string()))?;
@@ -77,11 +86,11 @@ impl MergeRefused {
 pub struct Merged {
     pub number: u64,
     pub record: crate::domain::Dispatch,
-    pub outcome: dispatch::MergeOutcome,
+    pub outcome: dispatch::TaskMerge,
 }
 
-/// Merge the task's open pull request, before anything else: the done and the cleanup follow
-/// only a merge that succeeded. Refuses a dispatch cleanup would refuse (none, cleaned, dirty).
+/// Merge the task's open pull request, or without one its branch into the local base, before
+/// anything else: the done and the cleanup follow only a merge that succeeded. Refuses a dispatch cleanup would refuse (none, cleaned, dirty).
 pub fn merge_with_host(
     target: TaskAddress,
     state_dir: Option<PathBuf>,
@@ -101,13 +110,30 @@ pub fn merge_with_host(
     }
     let method = crate::agents::MergeMethod::load(&state_dir)
         .map_err(|error| MergeRefused::Config(error.to_string()))?;
-    let row = dispatch::MergeRow {
+    // Another machine merges only what was approved for it, which is a pull request.
+    let here = preview.inspection.here;
+    let local = match (preview.record.env.is_none(), here.tip, here.base) {
+        (true, Some(tip), Some(_)) => Some(dispatch::LocalPick {
+            tip,
+            title: preview.title,
+        }),
+        _ => None,
+    };
+    let mut row = dispatch::MergeRow {
         task_id: id,
         number: preview.number,
         project: preview.project,
         record: preview.record,
+        local: None,
     };
-    let outcome = dispatch::pr::merge_row(host, &row, method).map_err(MergeRefused::Merge)?;
+    let mut outcome = dispatch::merge_task(host, &row, method);
+    if let Err(dispatch::MergeError::Refused(refusal)) = &outcome {
+        if local.is_some() && refusal.allows_a_local_merge() {
+            row.local = local;
+            outcome = dispatch::merge_task(host, &row, method);
+        }
+    }
+    let outcome = outcome.map_err(MergeRefused::Merge)?;
     Ok(Merged {
         number: row.number,
         record: row.record,

@@ -83,14 +83,6 @@ fn bulk_extra_lines(bulk: &super::super::BulkCleanup, lines: &mut Vec<CleanupCar
     }
 }
 
-/// The PR line while `m` merges this row.
-fn merging_line(row: &CleanupRow) -> String {
-    let number = row
-        .pr_number()
-        .map_or(String::new(), |number| format!(" #{number}"));
-    format!("Merging PR{number} with gh…")
-}
-
 /// The cleanup card's semantic body: where each task stands, then one line per option saying
 /// what it does to the PR or branch and then locally, then (one task) its paths, then the way
 /// out. Nothing on it says what happened: that is the run's card.
@@ -110,7 +102,7 @@ pub(crate) fn cleanup_overlay<'a>(prompt: &CleanupPrompt, home: Option<&str>) ->
                     capitalized(reason)
                 )));
             } else if merging_ids.contains(&row.task_id) {
-                lines.push(CleanupCardLine::Text(merging_line(row)));
+                lines.push(CleanupCardLine::Text(row.merging_line()));
             } else {
                 lines.push(CleanupCardLine::Text(capitalized(&row.verdict_line())));
             }
@@ -129,7 +121,7 @@ pub(crate) fn cleanup_overlay<'a>(prompt: &CleanupPrompt, home: Option<&str>) ->
                     lines.push(CleanupCardLine::Field {
                         label: format!("T{}", row.number),
                         value: if merging_ids.contains(&row.task_id) {
-                            merging_line(row)
+                            row.merging_line()
                         } else {
                             row.row_line()
                         },
@@ -141,6 +133,15 @@ pub(crate) fn cleanup_overlay<'a>(prompt: &CleanupPrompt, home: Option<&str>) ->
         }
         (None, None) => String::new(),
     };
+    if prompt.settled.is_none() && !prompt.merging() {
+        let mut ahead = Vec::new();
+        for line in prompt.rows.iter().filter_map(CleanupRow::ahead_line) {
+            if !ahead.contains(&line) {
+                ahead.push(line);
+            }
+        }
+        lines.extend(ahead.into_iter().map(CleanupCardLine::Text));
+    }
     if let Some(note) = &prompt.merge_note {
         lines.push(CleanupCardLine::Text(format!("can't merge: {note}")));
     }
@@ -155,10 +156,12 @@ pub(crate) fn cleanup_overlay<'a>(prompt: &CleanupPrompt, home: Option<&str>) ->
             label: "worktree".into(),
             value: tilde_path(&row.worktree, home),
         });
-        lines.push(CleanupCardLine::Field {
-            label: "branch".into(),
-            value: row.branch.clone(),
-        });
+        if !row.here.gone {
+            lines.push(CleanupCardLine::Field {
+                label: "branch".into(),
+                value: row.branch.clone(),
+            });
+        }
     }
     // `m` is merging: Esc waits for gh, so the card offers no way out until it answers.
     if !prompt.merging() {

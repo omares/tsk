@@ -19,4 +19,5 @@ Only when asked. `tsk dispatch T12 --json` launches the assignee's agent in a wo
   `not-confirmed`: someone at that machine said no. `other-environment`, `runner-off`,
   `not-allowed`, `unknown-project`: the user sets up that machine.
 - After merge: `tsk clean T12`, or `tsk status T12 done --clean`; never your own worktree.
-  Merge only when asked: `tsk status T12 done --merge`.
+  Merge only when asked: `tsk status T12 done --merge`. Without a pull request it merges into the
+  local base and never pushes.

@@ -12,6 +12,7 @@ mod herdr_restart;
 mod in_place;
 mod kit;
 mod launch;
+mod local_merge;
 mod names;
 mod pr;
 mod profiles;

@@ -7,8 +7,8 @@ use crate::agents::MergeMethod;
 use crate::app::orchestrator::handle_board_intent_with_host;
 use crate::dispatch::pr::{MergeJob, PrState};
 use crate::dispatch::{
-    BranchDeletion, CleanupInspection, CreatedWorktree, DispatchHost, HostKind, MergeRow, PrLookup,
-    PullRequest,
+    Ahead, BaseHere, BranchDeletion, BranchHere, CleanupInspection, CreatedWorktree, DispatchHost,
+    HostKind, LocalMerge, LocalPick, MergeRow, PrLookup, PullRequest,
 };
 use crate::domain::{Dispatch, DomainState, HumanStatus, ProvenanceOrigin, TaskScope};
 use crate::save_recovery::SaveRecovery;
@@ -47,6 +47,9 @@ struct MergeHost {
     remote_gone_after: Option<usize>,
     remote_checks: usize,
     held: Option<(MergeJob, Vec<MergeRow>, MergeMethod)>,
+    /// The repository has a local `main` to merge into.
+    local_base: bool,
+    merged_here: Vec<(String, MergeMethod, String)>,
 }
 
 fn tip(branch: &str) -> String {
@@ -87,6 +90,17 @@ impl DispatchHost for MergeHost {
         }
         Ok(CleanupInspection {
             in_place: false,
+            here: match self.local_base {
+                false => Default::default(),
+                true => BranchHere {
+                    tip: Some(tip(&record.branch)),
+                    base: Some(BaseHere {
+                        name: "main".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            },
             unreachable_remote: None,
             worktree_exists: !self.gone.contains(&record.branch),
             dirty: self.dirty.contains(&record.branch),
@@ -136,6 +150,28 @@ impl DispatchHost for MergeHost {
             }
         }
         Ok(())
+    }
+    fn merge_locally(
+        &mut self,
+        _: &Path,
+        record: &Dispatch,
+        pick: &LocalPick,
+        method: MergeMethod,
+    ) -> Result<LocalMerge, String> {
+        if let Some(reason) = self.refuse.get(&record.branch) {
+            return Err(reason.clone());
+        }
+        let merged = (record.branch.clone(), method, pick.title.clone());
+        self.merged_here.push(merged);
+        Ok(LocalMerge {
+            base: "main".into(),
+            method,
+            tip: pick.tip.clone(),
+            ahead: Some(Ahead {
+                upstream: "origin/main".into(),
+                commits: 1,
+            }),
+        })
     }
     fn remote_branch_exists(&mut self, _: &Path, _: &str, _: &str) -> Result<bool, String> {
         self.remote_checks += 1;
@@ -1255,4 +1291,60 @@ fn the_remote_branch_is_reported_as_it_really_is_after_the_merge() {
             Some(format!("done T1 · merged PR #7 (squash) · cleaned · {note}").as_str())
         );
     }
+}
+
+#[test]
+fn m_without_a_pull_request_merges_here_then_completes_and_cleans() {
+    for no_gh in [false, true] {
+        let mut board = board("local", &["task"]);
+        let mut host = MergeHost {
+            local_base: true,
+            no_gh,
+            ..MergeHost::default()
+        };
+        press(&mut board, BoardIntent::Complete, &mut host);
+        press(&mut board, BoardIntent::MergeCleanup, &mut host);
+        let merged = ("tsk/task".to_string(), MergeMethod::Squash, "task".into());
+        assert_eq!(host.merged_here, [merged]);
+        assert_eq!(status(&board, 0), HumanStatus::Started);
+        tick(&mut board, &mut host);
+        assert_eq!(on_disk(&board, 0), HumanStatus::Done);
+        tick(&mut board, &mut host);
+        assert_eq!(host.removed, ["w-task"]);
+        assert_eq!(host.deleted_at_tip, [tip("tsk/task")], "a squash too");
+        assert!(host.merges.is_empty());
+        let message = board.model.message().unwrap_or_default().to_string();
+        assert_eq!(
+            message,
+            "done T1 · merged into main (squash) · cleaned · \
+             main is 1 commit ahead of origin/main"
+        );
+        press(&mut board, BoardIntent::Undo, &mut host);
+        assert_eq!(status(&board, 0), HumanStatus::Started, "the status alone");
+    }
+}
+
+#[test]
+fn a_marked_set_goes_on_past_a_merge_here_that_failed() {
+    let mut board = board("local-set", &["one", "two", "three"]);
+    let mut host = MergeHost {
+        local_base: true,
+        ..MergeHost::default()
+    };
+    host.open_pr("tsk/three", "main");
+    host.refuse
+        .insert("tsk/one".into(), "conflicts in a.rs".into());
+    press(&mut board, BoardIntent::Complete, &mut host);
+    press(&mut board, BoardIntent::MergeCleanup, &mut host);
+    tick(&mut board, &mut host);
+    tick(&mut board, &mut host);
+    let statuses = [0, 1, 2].map(|index| on_disk(&board, index));
+    let done = HumanStatus::Done;
+    assert_eq!(statuses, [HumanStatus::Started, done, done]);
+    assert_eq!((host.merged_here.len(), host.merges.len()), (1, 1));
+    let painted = screen(&board.model);
+    assert!(
+        painted.contains("merge failed: conflicts in a.rs · unchanged"),
+        "{painted}"
+    );
 }
