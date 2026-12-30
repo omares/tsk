@@ -17,6 +17,8 @@ use super::rex::{
 
 const PANE: &str = "session:stub/block:b";
 const AGENT: &str = "t1-implementer";
+/// [`AGENT`] with the job of its task, `Rex parity`.
+const TITLED: &str = "t1-implementer rex-parity";
 const SPLIT: &str = "session:stub/block:c";
 
 /// A task whose agent was dispatched into `block:b` of the shared tab `window:w`.
@@ -1202,7 +1204,10 @@ fn the_placement_decides_what_a_launch_opens_and_records() {
     };
     let (record, root) = placed("place-tab", "tab", true, |_| {}).expect("tab");
     assert_eq!(record.session, "session:mine/window:w");
-    assert_eq!(methods(&asked(&root)), ["new_window"]);
+    let calls = asked(&root);
+    assert_eq!(methods(&calls), ["new_window"]);
+    assert_eq!(calls[0].1["window_label"], TITLED);
+    assert_eq!(calls[0].1["layout"]["block"]["label"], AGENT);
     fs::remove_dir_all(root).expect("cleanup");
 
     let (record, root) = placed("place-split", "split", true, |_| {}).expect("split");
@@ -1214,7 +1219,7 @@ fn the_placement_decides_what_a_launch_opens_and_records() {
     assert_eq!(split["anchor_id"], "block:me");
     assert_eq!(split["focus"], false);
     let block = &split["layout"]["block"];
-    assert_eq!(block["label"], AGENT);
+    assert_eq!(block["label"], TITLED);
     assert_eq!(block["options"]["cwd"], record.worktree);
     assert_eq!(block["options"]["exit"]["on_completion"], false);
     fs::remove_dir_all(root).expect("cleanup");
@@ -1226,7 +1231,7 @@ fn the_placement_decides_what_a_launch_opens_and_records() {
     let layer = &calls[0].1;
     assert_eq!(layer["window_id"], "window:mine");
     assert_eq!(layer["focus"], false);
-    assert_eq!(layer["layout"]["block"]["label"], AGENT);
+    assert_eq!(layer["layout"]["block"]["label"], TITLED);
     assert_eq!(
         calls[1].1,
         serde_json::json!({"session_id": "session:mine", "layer_id": "layer:f",
@@ -1255,6 +1260,34 @@ fn without_a_pane_to_open_beside_an_agent_gets_a_tab() {
     assert_eq!(host(HostKind::Rex).placement(split), split);
     for elsewhere in [host(HostKind::Rex).serving(), host(HostKind::Herdr)] {
         assert_eq!(elsewhere.placement(split), AgentPlacement::Tab);
+    }
+}
+
+#[test]
+fn an_agent_is_found_by_its_name_whatever_its_label_says_of_the_job() {
+    // The title changed since the launch, or the launch was by a tsk that named no job.
+    for label in ["t1-implementer an-older-title", TITLED, AGENT] {
+        let mut shared = Shared::new("pane-titled");
+        shared.holds(&[("block:b", label)]);
+        fs::remove_file(shared.root.join("process-block:b.json")).expect("process");
+        rex_reports(&shared.root, &["working"], "claude", None);
+        let (route, check) = shared.route();
+        assert_eq!(route, StartRoute::Plain, "{label}");
+        let task = shared.state.get(shared.id).unwrap().clone();
+        let sent = deliver_reply(&task, &check, "unblocked", Some("yes"), &mut shared.host);
+        assert_eq!(sent, Some(Delivery::Sent), "{label}");
+        shared.clean().expect("clean");
+        assert_eq!(shared.closed(), ["block:b"], "{label}");
+
+        // Exited: the new pane says the job as the title has it now.
+        let mut shared = Shared::new("pane-retitled");
+        shared.holds(&[("block:b", label)]);
+        shared.runs("block:b", "");
+        assert_eq!(shared.relaunch().expect("relaunch").record.session, SPLIT);
+        let calls = asked(&shared.root);
+        let split = calls.iter().find(|(method, _)| method == "new_split");
+        let split = &split.expect("a new pane").1;
+        assert_eq!(split["layout"]["block"]["label"], TITLED, "{label}");
     }
 }
 
@@ -1312,7 +1345,7 @@ fn a_pane_that_rex_does_not_name_is_looked_for_as_a_pane() {
         };
         let error = error.to_string();
         assert!(
-            error.contains("t1-implementer pane may have opened"),
+            error.contains(&format!("{TITLED} pane may have opened")),
             "{error}"
         );
         assert!(error.contains(" kept"), "the worktree stays: {error}");

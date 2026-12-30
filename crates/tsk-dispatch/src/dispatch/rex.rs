@@ -5,7 +5,9 @@
 //! worktree with `git worktree add` under the dispatch worktree root (`host::worktree_root`,
 //! shared with Herdr), then `session.new_window` opens the tab with one block whose command is
 //! the launcher, so no task text and no `env` value ever passes through a shell Rex typed into.
-//! The tab and the block are both labelled with the agent name (`t<n>-<profile>`); the record
+//! The block is labelled with the agent name (`t<n>-<profile>`), the tab with that and the job
+//! ([`super::naming::job_label`]). A pane in a shared tab has no tab of its own to say the job, so
+//! its own label does. Every lookup reads the agent name alone ([`label_of`]). The record
 //! keeps `<session>/<window>`. A record from before tabs keeps a bare session id: the whole
 //! session is the agent's, as it was then, and only such a record ever closes a session.
 //!
@@ -138,10 +140,10 @@ pub fn create_worktree(
 }
 
 /// The `session.new_window` request: a tab in `session`, labelled `label`, holding one
-/// terminal block labelled `label` that runs `command` directly in `cwd` (`shell: none`; the
-/// launcher re-runs itself in the login shell). It does not take focus from the pane tsk runs
-/// in. The block stays open after the command exits, so what an agent printed as it failed
-/// stays readable until the tab is closed.
+/// terminal block labelled with the agent name in it ([`agent_in`]) that runs `command`
+/// directly in `cwd` (`shell: none`; the launcher re-runs itself in the login shell). It does
+/// not take focus from the pane tsk runs in. The block stays open after the command exits, so
+/// what an agent printed as it failed stays readable until the tab is closed.
 ///
 /// `path` goes in front of the block's PATH. Rex starts a block from the server's own minimal
 /// environment, and a login shell reads only the profile, so a program the user put on PATH in
@@ -158,7 +160,7 @@ pub fn window_request(
         "session_id": session,
         "window_label": label,
         "focus": false,
-        "layout": agent_layout(label, cwd, command, path, false),
+        "layout": agent_layout(agent_in(label), cwd, command, path, false),
     })
 }
 
@@ -254,7 +256,8 @@ pub fn replace_block(
             blocks
                 .iter()
                 .find(|entry| entry.get("block_id").and_then(Value::as_str) == Some(block))
-                .and_then(label_of)
+                // The whole label, to put back as it was.
+                .and_then(|entry| entry.get("label").and_then(Value::as_str))
                 .map(str::to_string)
         })
         .ok_or_else(|| format!("rex block {pane} not found"))?;
@@ -1267,8 +1270,18 @@ fn session_blocks(program: &Path, session: &str) -> Result<Option<Vec<Value>>, S
     Ok(Some(blocks))
 }
 
+/// The label of `block` as the lookups compare it: an agent's without its job, which changes with
+/// the task's title.
 fn label_of(block: &Value) -> Option<&str> {
-    block.get("label").and_then(Value::as_str)
+    block.get("label").and_then(Value::as_str).map(agent_in)
+}
+
+/// The agent name in `label`, which may go on with the agent's job. Any other label as it is.
+fn agent_in(label: &str) -> &str {
+    match label.split_once(' ') {
+        Some((agent, _)) if is_agent_label(agent) => agent,
+        _ => label,
+    }
 }
 
 fn block_by_id<'a>(blocks: &'a [Value], id: &str) -> Option<&'a Value> {
@@ -3026,16 +3039,24 @@ mod tests {
     }
 
     #[test]
+    fn a_label_is_read_without_the_job_of_the_agent() {
+        assert_eq!(agent_in("t12-claude fix-login"), "t12-claude");
+        assert_eq!(agent_in("t12-claude"), "t12-claude");
+        assert_eq!(agent_in("dev server"), "dev server");
+        assert_eq!(agent_in("t12- fix"), "t12- fix");
+    }
+
+    #[test]
     fn the_tab_runs_the_launcher_directly_under_the_agent_label_without_taking_focus() {
         let request = window_request(
             "session:here",
-            "t12-claude",
+            "t12-claude fix-login-timeout",
             Path::new("/w/t12"),
             &["/bin/sh".into(), "/state/launchers/dispatch-x.sh".into()],
             &["/home/u/.local/bin".into()],
         );
         assert_eq!(request["session_id"], "session:here");
-        assert_eq!(request["window_label"], "t12-claude");
+        assert_eq!(request["window_label"], "t12-claude fix-login-timeout");
         assert_eq!(request["focus"], false);
         let block = &request["layout"]["block"];
         assert_eq!(block["label"], "t12-claude");

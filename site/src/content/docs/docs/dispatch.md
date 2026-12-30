@@ -167,15 +167,18 @@ Names come from the task number and title. For T12 `Fix login timeout`, assigned
 | Branch | `tsk/t12-fix-login-timeout` |
 | Worktree directory | `tsk-t12-fix-login-timeout` |
 | Herdr workspace | `T12 Fix login timeout` |
-| Herdr agent and its pane, Rex tab and its pane, or Rex pane | `t12-claude` |
+| Herdr agent and its pane, or the pane in the agent's own Rex tab | `t12-claude` |
+| Rex tab, or Rex pane beside yours or minimized | `t12-claude fix-login-timeout` |
 
 - The title part keeps whole words within 30 characters.
+- In Rex, the job is up to three words of the title, without filler words such as `the` and without a leading `T22:`.
 - The worktree directory keeps only ASCII letters and digits.
 - When a name is taken, tsk appends `-2`, `-3`, and so on.
 - The worktree goes under `<worktrees>/<repo>/`, such as `~/.tsk/worktrees/app/tsk-t12-fix-login-timeout`. `<worktrees>` comes from [`[project."<path>"]`](/docs/storage/#project-settings), then [`[dispatch]`](/docs/storage/#worktree-location), then the `worktrees` folder in the [state directory](/docs/storage/#location).
 - tsk names the agent once Herdr detects it, so `herdr agent get t12-claude` finds it. If Herdr detects no agent within 30 seconds, it stays unnamed.
 - Once the agent has its name, tsk gives its Herdr pane the same name. A [pane beside yours](#tab-or-pane) has it from the start. The pane name outlives a [Herdr restart](#after-a-herdr-restart); the agent name does not.
-- In Rex, the tab or pane opens in the session you dispatch from, without taking focus. It carries the agent name from the start. tsk finds the agent by its pane name, so renaming the tab is safe.
+- In Rex, the tab or pane opens in the session you dispatch from, without taking focus. It has its name from the start.
+- In Rex, tsk finds the agent by the `t12-claude` in its pane name. You can rename the tab or edit the task's title.
 - A Rex tab you move to another session with `rex window move --to` stays the agent's tab. Checks, replies, relaunch, and cleanup find it there.
 - In Rex, the pane stays open after the agent exits, so an error it printed stays readable. Cleanup closes the agent's tab or pane, never the session.
 - A Rex dispatch made before tabs keeps its own session: tsk checks and relaunches into that whole session. Cleanup closes that session only while it holds one tab with the task's agent and no other task's pane. Otherwise it closes nothing: close the session yourself once its work is done, and cleanup finishes.

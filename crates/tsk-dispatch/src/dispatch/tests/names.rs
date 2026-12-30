@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::atomic::Ordering;
 
 use super::super::host::herdr_worktree_directory;
-use super::super::naming::cut_title;
+use super::super::naming::{cut_title, job_label};
 use super::super::system::git::system_branch_taken;
 use super::super::*;
 use super::kit::*;
@@ -423,4 +423,35 @@ fn a_bad_worktree_root_refuses_as_agent_config_before_anything_is_created() {
     assert!(host.runs.is_empty() && host.launchers.is_empty());
     assert_eq!(serde_json::to_string(&state).expect("state"), cleaned);
     fs::remove_dir_all(path).expect("cleanup");
+}
+
+#[test]
+fn a_job_label_names_the_agent_and_up_to_three_telling_words() {
+    for (title, label) in [
+        ("Fix wording of the labels", "t7-pi fix-wording-labels"),
+        (
+            "Name agent tabs and panes after the job",
+            "t7-pi name-agent-tabs",
+        ),
+        (
+            "T22: Add a feature that controls panes",
+            "t7-pi add-feature-controls",
+        ),
+        ("t22 : fix it", "t7-pi fix"),
+        ("fix: T22 crash", "t7-pi fix-t22-crash"),
+        ("Don't lose drafts", "t7-pi dont-lose-drafts"),
+        ("Typo", "t7-pi typo"),
+        // Nothing but filler still says more than nothing.
+        ("To be with it", "t7-pi to-be-with"),
+        ("Café crème 🚀 launch", "t7-pi café-crème-launch"),
+        (
+            "reorganize documentation infrastructure",
+            "t7-pi reorganize-documentation",
+        ),
+        ("🚀 !!!", "t7-pi"),
+        ("T22:", "t7-pi"),
+        ("", "t7-pi"),
+    ] {
+        assert_eq!(job_label("t7-pi", title), label, "{title}");
+    }
 }

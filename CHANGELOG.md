@@ -64,6 +64,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `tsk update` on a Homebrew copy also names the command that updates the agent skills.
 - An open task page shows changes made elsewhere as they land, in every field you have not changed.
 - `tsk list` and the board's pickers are faster when projects are archived or titled.
+- Clearer names for agent tabs and panes in Rex: the task's title is now part of the name, such as `t12-claude fix-login-timeout` instead of `t12-claude` ([names](https://gettsk.sh/docs/dispatch/#names)).
 
 ### Fixed
 

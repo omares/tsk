@@ -2633,7 +2633,7 @@ fn windows_rex_launch_replace_add_and_type_use_powershell_launcher() {
         written.to_string_lossy().into_owned(),
     ];
     let (label, worktree, command) = &host.sessions[0];
-    assert_eq!(label, &agent);
+    assert!(label.starts_with(&format!("{agent} ")), "{label}");
     assert_eq!(worktree, Path::new("/tmp/worktree"));
     assert_eq!(command, &expected_cmd);
 
