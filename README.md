@@ -15,6 +15,8 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
 - **Worktree or branch:** an agent works in a worktree, or on a branch in your project folder with `!branch` in the task's notes. `checkout = "branch"` makes that the default, for all projects, one project, or one agent profile, and `!worktree` then asks for a worktree. Only in this fork.
 - **Go to the agent:** in Rex, `ctrl+g` or `tsk focus T12` goes to the pane a task's agent runs in. Only in this fork.
 - **Tab or pane:** `placement` in `config.toml` opens an agent in a pane beside yours in Rex or Herdr, or in a minimized pane in Rex. Only in this fork.
+- **Clearer names in Rex:** an agent's tab or pane is named after its task, such as `t12-claude fix-login-timeout`. Only in this fork.
+- **Started without an agent:** starting an unassigned task says that no agent was launched, and its row reads `no assignee`. Assigning an agent to a started task offers to launch it. Only in this fork.
 - **Pull request setting:** agents are asked for a pull request only when the repository has a remote, or never with `pull_request = "off"` ([#393](https://github.com/smarzban/tsk/pull/393)).
 
 The install commands below install upstream tsk, without these features. For this fork, run `cargo build --release` in a checkout.
