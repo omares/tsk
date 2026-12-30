@@ -335,7 +335,7 @@ A task waits while any `after` entry has `done: false`.
 | `notes` | Notes, or `null` |
 | `steps` | Each step's `id`, `done`, `short_id` (for [`tsk steps`](#steps)), and `text` |
 | `artifacts` | Each artifact's `target`, `label` (or `null`), `by`, `round` (the review round it came with, `0` for none), and `at` |
-| `dispatch` | Present once dispatched: `argv`, `worktree`, `branch`, `host` (`herdr` or `rex`), `session` (Herdr workspace, or Rex `<session>/<window>` where the tab opened; for a [pane](/docs/dispatch/#tab-or-pane), Herdr `<workspace>/<pane>` or Rex `<session>/<block>`), `at`, and `cleaned: true` once cleaned. Includes `base`, `base_ref`, `base_commit`, `base_remote` when set, `herdr_workspace_id` on Herdr, and `env`, the id of the other machine it ran on |
+| `dispatch` | Present once dispatched: `argv`, `worktree`, `branch`, `host` (`herdr` or `rex`), `session` (Herdr workspace, or Rex `<session>/<window>` where the tab opened; for a [pane](/docs/dispatch/#tab-or-pane), Herdr `<workspace>/<pane>` or Rex `<session>/<block>`), `at`, and `cleaned: true` once cleaned. Includes `base`, `base_ref`, `base_commit`, `base_remote` when set, `herdr_workspace_id` (the workspace alone) on Herdr, and `env`, the id of the other machine it ran on |
 | `past_blocks`, `past_reviews` | Closed blocks and rounds, oldest first. Each adds `closed_at` and `closed_by`. Absent when empty |
 | `activity` | Every event on the task, newest first, below |
 

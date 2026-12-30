@@ -766,9 +766,13 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   In a batch each split anchors on the one before (`last_split`), so the board's pane is halved once.
 - A Herdr record is a workspace, or `<workspace>/<pane>` for a split (`herdr_pane.rs`). Git makes and
   removes that worktree: `herdr worktree remove` would close the workspace. Herdr may give a closed
-  pane's id to another, so a pane counts only with the task's agent name, never by its id alone.
+  pane's id to another, so a pane counts only with the task's agent name, never by its id alone. One that
+  still has the recorded id and cannot be ruled out is an error, never a gone agent
+  (`herdr_pane::agent_pane`): gone would start a second agent, or remove the worktree under it.
 - A split in the workspace of a Herdr dispatch outlives it: with another task's pane there, cleanup
-  closes only the task's own panes (`DispatchHost::shares_workspace`) and git removes the worktree.
+  closes only the task's own panes (`DispatchHost::shares_workspace`) and git removes the worktree. The
+  store tells of such a pane also when its label is gone, read at that moment and not when the cleanup
+  was planned: one before it in the same run may have ended the neighbour.
 - An interrupted launch into a shared tab is picked up as its pane, which only the note can tell
   (`LaunchNote::shares_tab`). Read as a tab, its cleanup would close the neighbours.
 - A launch is recorded only through `dispatch::record_launch` inside `save_recording`: on the

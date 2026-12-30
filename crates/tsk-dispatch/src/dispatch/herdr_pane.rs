@@ -4,22 +4,23 @@
 //! removes it again. Only the panes that carry the task's names are the task's. The workspace is
 //! never closed for it, and a list of its panes without the agent's says that the agent is gone.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::{
+    diff::is_side_pane_label,
     review::is_review_of,
     rex::{self, Closing},
     system::herdr::{
-        herdr_close_pane, herdr_label_pane_with, herdr_pane_agent, herdr_pane_list,
+        herdr_close_pane, herdr_label_pane_with, herdr_pane_agent, herdr_pane_get, herdr_pane_list,
         herdr_split_right, HERDR_LABEL_TIMEOUT,
     },
     PaneAgent, RootPaneError, WorkspaceClosed,
 };
 
 /// Leads a workspace id whose pane has not opened yet, with the worktree behind it.
-const PENDING_PREFIX: &str = "herdr-pending:";
+pub(super) const PENDING_PREFIX: &str = "herdr-pending:";
 
 /// Where in Herdr tsk runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,7 +49,7 @@ pub(super) fn names_pane(session: &str) -> bool {
 }
 
 /// The workspace and pane that `session` names.
-fn recorded(session: &str) -> Option<(&str, &str)> {
+pub(super) fn recorded(session: &str) -> Option<(&str, &str)> {
     if rex::is_session_id(session) || session.starts_with(PENDING_PREFIX) {
         return None;
     }
@@ -68,48 +69,72 @@ pub(super) fn workspace_of(session: &str) -> &str {
     recorded(session).map_or(session, |(workspace, _)| workspace)
 }
 
-/// One pane of a `herdr pane list` answer.
-struct Pane<'a> {
-    id: &'a str,
-    label: Option<&'a str>,
-    cwds: [Option<&'a str>; 2],
+/// One pane as Herdr describes it.
+struct Pane {
+    id: String,
+    label: Option<String>,
+    cwds: Vec<PathBuf>,
 }
 
-impl Pane<'_> {
+impl Pane {
+    fn read(pane: &Value) -> Option<Self> {
+        let text = |field: &str| {
+            let text = pane.get(field).and_then(Value::as_str);
+            text.filter(|text| !text.is_empty())
+        };
+        let cwds = [text("cwd"), text("foreground_cwd")];
+        Some(Self {
+            id: text("pane_id")?.to_string(),
+            label: text("label").map(str::to_string),
+            cwds: cwds.into_iter().flatten().map(PathBuf::from).collect(),
+        })
+    }
+
     fn runs_in(&self, worktree: &Path) -> bool {
-        let mut cwds = self.cwds.into_iter().flatten();
-        cwds.any(|cwd| rex::is_in(Path::new(cwd), worktree))
+        self.cwds.iter().any(|cwd| rex::is_in(cwd, worktree))
+    }
+
+    /// Whether Herdr says where it runs, and that is not `worktree`.
+    fn runs_outside(&self, worktree: &Path) -> bool {
+        !self.cwds.is_empty() && !self.runs_in(worktree)
+    }
+
+    /// The number of the task whose agent or reviewer its label names.
+    fn task(&self) -> Option<&str> {
+        self.label.as_deref().and_then(rex::labelled_task)
     }
 
     fn is_review_of(&self, number: u64) -> bool {
-        self.label.is_some_and(|label| is_review_of(label, number))
+        let label = self.label.as_deref();
+        label.is_some_and(|label| is_review_of(label, number))
     }
 }
 
 /// Leave out of `list` what runs outside `worktree`: another board's task may have the same number.
 pub(super) fn keep_panes_in(list: &mut Value, worktree: &Path) {
+    keep_panes(list, |pane| pane.runs_in(worktree));
+}
+
+fn keep_panes(list: &mut Value, keep: impl Fn(&Pane) -> bool) {
     let listed = list.pointer_mut("/result/panes");
     if let Some(listed) = listed.and_then(Value::as_array_mut) {
-        listed.retain(|pane| read_pane(pane).is_some_and(|pane| pane.runs_in(worktree)));
+        listed.retain(|pane| Pane::read(pane).is_some_and(|pane| keep(&pane)));
     }
 }
 
-fn read_pane(pane: &Value) -> Option<Pane<'_>> {
-    let text = |field: &str| {
-        let text = pane.get(field).and_then(Value::as_str);
-        text.filter(|text| !text.is_empty())
-    };
-    Some(Pane {
-        id: text("pane_id")?,
-        label: text("label"),
-        cwds: [text("cwd"), text("foreground_cwd")],
-    })
-}
-
-fn panes(list: &Value) -> Result<Vec<Pane<'_>>, String> {
+fn panes(list: &Value) -> Result<Vec<Pane>, String> {
     let listed = list.pointer("/result/panes").and_then(Value::as_array);
     let listed = listed.ok_or("herdr listed no panes")?;
-    Ok(listed.iter().filter_map(read_pane).collect())
+    Ok(listed.iter().filter_map(Pane::read).collect())
+}
+
+/// The panes of `workspace`, `None` when there is no such workspace.
+fn listed(program: &Path, workspace: &str) -> Result<Option<Vec<Pane>>, String> {
+    match herdr_pane_list(program, workspace) {
+        Ok(list) => panes(&list).map(Some),
+        Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
+        Err(RootPaneError::Failed(reason)) => Err(reason),
+    }
 }
 
 /// The agent that a recorded pane is looked up for.
@@ -123,8 +148,29 @@ pub(super) struct Wanted<'a> {
     pub worktree: Option<&'a Path>,
 }
 
+impl Wanted<'_> {
+    /// Whether `name`, a pane's label or an agent's own, is that of the task's agent.
+    fn is_named(&self, name: &str) -> bool {
+        let number = self.number.map(|number| number.to_string());
+        match self.agent.and_then(rex::agent_task).or(number.as_deref()) {
+            Some(number) => rex::agent_task(name) == Some(number),
+            None => rex::is_agent_label(name),
+        }
+    }
+
+    fn labels(&self, pane: &Pane) -> bool {
+        let label = pane.label.as_deref();
+        label.is_some_and(|label| self.is_named(label))
+    }
+
+    /// Whether `pane` has the agent's name and runs in its worktree.
+    fn labels_here(&self, pane: &Pane) -> bool {
+        self.labels(pane) && self.worktree.is_some_and(|worktree| pane.runs_in(worktree))
+    }
+}
+
 /// The pane of the agent recorded as `session`, with its label. [`RootPaneError::WorkspaceGone`] when
-/// Herdr lists none: the workspace is not the agent's, so the pane is all that counts.
+/// it is gone: the workspace is not the agent's, so the pane is all that counts.
 pub(super) fn find(
     program: &Path,
     session: &str,
@@ -132,52 +178,88 @@ pub(super) fn find(
 ) -> Result<(String, Option<String>), RootPaneError> {
     let gone = || RootPaneError::WorkspaceGone(format!("herdr pane {session} is gone"));
     let (workspace, recorded) = recorded(session).ok_or_else(gone)?;
-    let list = herdr_pane_list(program, workspace)?;
-    let panes = panes(&list)?;
-    match agent_pane(program, &panes, recorded, wanted)? {
-        Some(pane) => Ok((pane.id.to_string(), pane.label.map(str::to_string))),
-        None => Err(gone()),
-    }
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    let pane = agent_pane(program, &panes, recorded, wanted)?.ok_or_else(gone)?;
+    Ok((pane.id.clone(), pane.label.clone()))
+}
+
+/// The recorded id of the pane that a launch stopped halfway left in the `workspace` tsk runs in: it
+/// has the name of `agent` and waits in `worktree`.
+pub(super) fn find_unrecorded(
+    program: &Path,
+    workspace: &str,
+    agent: &str,
+    worktree: &Path,
+) -> Result<Option<String>, String> {
+    let wanted = Wanted {
+        agent: Some(agent),
+        worktree: Some(worktree),
+        ..Wanted::default()
+    };
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    let left = panes.iter().find(|pane| wanted.labels_here(pane));
+    Ok(left.map(|pane| format!("{workspace}/{}", pane.id)))
 }
 
 /// Herdr may give the id of a closed pane to another one, so the recorded id alone proves nothing: the
 /// pane has a name of the task's agent, or the agent in it does. Two boards may both have a task of
-/// that number, so under another id it has to work in the worktree too.
+/// that number, so under another id it has to work in the worktree too. Fails while the recorded pane
+/// may be the agent's all the same.
 fn agent_pane<'a>(
     program: &Path,
-    panes: &'a [Pane<'a>],
+    panes: &'a [Pane],
     recorded: &str,
     wanted: Wanted<'_>,
-) -> Result<Option<&'a Pane<'a>>, String> {
-    let number = wanted.number.map(|number| number.to_string());
-    let number = wanted.agent.and_then(rex::agent_task).or(number.as_deref());
-    let is_named = |label: &str| match number {
-        Some(number) => rex::agent_task(label) == Some(number),
-        None => rex::is_agent_label(label),
-    };
+) -> Result<Option<&'a Pane>, String> {
     let labelled = panes
         .iter()
-        .filter(|pane| pane.label.is_some_and(is_named))
-        .filter(|pane| {
-            pane.id == recorded
-                || wanted
-                    .worktree
-                    .is_some_and(|worktree| pane.runs_in(worktree))
-        })
-        .max_by_key(|pane| (pane.label == wanted.agent, pane.id == recorded));
-    if labelled.is_some() {
-        return Ok(labelled);
+        .filter(|pane| wanted.labels(pane) && pane.id == recorded || wanted.labels_here(pane))
+        .max_by_key(|pane| (pane.label.as_deref() == wanted.agent, pane.id == recorded));
+    match panes.iter().find(|pane| pane.id == recorded) {
+        Some(pane) if wanted.labels(pane) => Ok(labelled),
+        Some(pane) => match runs_agent(program, pane, wanted)? {
+            Some(true) => Ok(Some(pane)),
+            Some(false) => Ok(labelled),
+            None => Err(format!(
+                "herdr pane {recorded} lost the name of its agent, which may still run there; \
+                 give the pane its name back, or close it"
+            )),
+        },
+        None if labelled.is_some() => Ok(labelled),
+        None => refuse_moved(program, recorded, wanted).map(|()| None),
     }
-    let renamed = panes
-        .iter()
-        .find(|pane| pane.id == recorded)
-        .filter(|pane| pane.label.and_then(rex::labelled_task).is_none());
-    let Some(pane) = renamed else {
-        return Ok(None);
+}
+
+/// Whether the agent runs in `pane`, whose label is not the agent's. `None` when nothing tells.
+fn runs_agent(program: &Path, pane: &Pane, wanted: Wanted<'_>) -> Result<Option<bool>, String> {
+    let label = pane.label.as_deref();
+    if pane.task().is_some() || label.is_some_and(is_side_pane_label) {
+        return Ok(Some(false));
+    }
+    let outside = |worktree| pane.runs_outside(worktree);
+    Ok(match herdr_pane_agent(program, &pane.id)? {
+        PaneAgent::Present { name: Some(name) } if wanted.is_named(&name) => Some(true),
+        PaneAgent::Present { name: Some(name) } if rex::is_agent_label(&name) => Some(false),
+        PaneAgent::Absent if wanted.worktree.is_some_and(outside) => Some(false),
+        PaneAgent::Present { .. } | PaneAgent::Absent => None,
+    })
+}
+
+/// Refuse when the pane `recorded`, which its workspace does not list, is open in another one and may
+/// be the agent's.
+fn refuse_moved(program: &Path, recorded: &str, wanted: Wanted<'_>) -> Result<(), String> {
+    let Some(mut found) = herdr_pane_get(program, recorded)? else {
+        return Ok(());
     };
-    let agent = herdr_pane_agent(program, pane.id)?;
-    let is_it = matches!(agent, PaneAgent::Present { name: Some(name) } if is_named(&name));
-    Ok(is_it.then_some(pane))
+    found["pane_id"] = recorded.into();
+    let pane = Pane::read(&found).ok_or("herdr described no pane")?;
+    if !wanted.labels(&pane) && runs_agent(program, &pane, wanted)? == Some(false) {
+        return Ok(());
+    }
+    Err(format!(
+        "herdr pane {recorded} is in another workspace now, and its agent may still run there; move \
+         it back, or close it"
+    ))
 }
 
 /// Open a pane for `agent` in `worktree`, a shell that waits for the launch line, and name it: its
@@ -194,17 +276,27 @@ pub(super) fn open(
         .place()
         .ok_or("tsk does not know which Herdr pane it runs in")?;
     let beside = last.filter(|last| {
-        herdr_pane_list(program, workspace).is_ok_and(|list| {
-            panes(&list).is_ok_and(|panes| panes.iter().any(|pane| pane.id == *last))
-        })
+        let panes = listed(program, workspace).ok().flatten();
+        panes.is_some_and(|panes| panes.iter().any(|pane| pane.id == *last))
     });
-    let pane = herdr_split_right(program, beside.unwrap_or(own), worktree, false)?;
-    // Before the agent starts: the name is what finds the pane again.
-    if let Err(error) = herdr_label_pane_with(program, &pane, agent, HERDR_LABEL_TIMEOUT) {
+    let pane = open_beside(program, beside.unwrap_or(own), agent, worktree)?;
+    Ok((format!("{workspace}/{pane}"), pane))
+}
+
+/// Open a pane named `label` in `worktree`, a shell, to the right of the pane `anchor`.
+pub(super) fn open_beside(
+    program: &Path,
+    anchor: &str,
+    label: &str,
+    worktree: &Path,
+) -> Result<String, String> {
+    let pane = herdr_split_right(program, anchor, worktree, false)?;
+    // Before anything runs there: the name is what finds the pane again.
+    if let Err(error) = herdr_label_pane_with(program, &pane, label, HERDR_LABEL_TIMEOUT) {
         let _ = herdr_close_pane(program, &pane);
         return Err(error);
     }
-    Ok((format!("{workspace}/{pane}"), pane))
+    Ok(pane)
 }
 
 /// Whether the agent of task `number` recorded as `session`, or one of its reviewers, still has a pane.
@@ -217,10 +309,7 @@ pub(super) fn is_open(
     let Some((workspace, recorded)) = recorded(session) else {
         return Ok(false);
     };
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(false);
-    };
-    let panes = panes(&list)?;
+    let panes = listed(program, workspace)?.unwrap_or_default();
     if number.is_some_and(|number| reviewers(&panes, number, worktree).next().is_some()) {
         return Ok(true);
     }
@@ -232,26 +321,17 @@ pub(super) fn is_open(
     Ok(agent_pane(program, &panes, recorded, wanted)?.is_some())
 }
 
-/// The panes of `workspace`, `None` when there is no such workspace.
-fn listed(program: &Path, workspace: &str) -> Result<Option<Value>, String> {
-    match herdr_pane_list(program, workspace) {
-        Ok(list) => Ok(Some(list)),
-        Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
-        Err(RootPaneError::Failed(reason)) => Err(reason),
-    }
-}
-
 fn reviewers<'a>(
-    panes: &'a [Pane<'a>],
+    panes: &'a [Pane],
     number: u64,
     worktree: &'a Path,
-) -> impl Iterator<Item = &'a Pane<'a>> {
+) -> impl Iterator<Item = &'a Pane> {
     let ours = move |pane: &&Pane| pane.is_review_of(number) && pane.runs_in(worktree);
     panes.iter().filter(ours)
 }
 
-/// Close the pane recorded as `session`, and the panes of the task's reviewers with a dispatch.
-/// Nothing else in the workspace closes.
+/// Close the pane recorded as `session`, any other that a launch of the task left in the worktree, and
+/// the panes of the task's reviewers with a dispatch. Nothing else in the workspace closes.
 pub(super) fn close(
     program: &Path,
     session: &str,
@@ -262,10 +342,7 @@ pub(super) fn close(
     let Some((workspace, recorded)) = recorded(session) else {
         return Ok(done);
     };
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(done);
-    };
-    let panes = panes(&list)?;
+    let panes = listed(program, workspace)?.unwrap_or_default();
     let wanted = Wanted {
         number: Some(number),
         worktree: Some(worktree),
@@ -280,8 +357,11 @@ pub(super) fn close(
     }
     // The agent's own goes last: tsk may run in it.
     let reviewers = reviewers(&panes, number, worktree).filter(|_| closing == Closing::Dispatch);
-    for pane in reviewers.chain(agent) {
-        done.closed |= close_pane(program, workspace, pane.id)?;
+    let own = agent.map(|pane| pane.id.as_str());
+    let left = panes.iter().filter(|pane| wanted.labels_here(pane));
+    let left = left.filter(|pane| Some(pane.id.as_str()) != own);
+    for pane in reviewers.chain(left).chain(agent) {
+        done.closed |= close_pane(program, workspace, &pane.id)?;
     }
     Ok(done)
 }
@@ -295,11 +375,9 @@ pub(super) fn close_reviewers(
     let Some((workspace, _)) = recorded(session) else {
         return Ok(());
     };
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(());
-    };
-    for pane in reviewers(&panes(&list)?, number, worktree) {
-        close_pane(program, workspace, pane.id)?;
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    for pane in reviewers(&panes, number, worktree) {
+        close_pane(program, workspace, &pane.id)?;
     }
     Ok(())
 }
@@ -309,33 +387,65 @@ fn close_pane(program: &Path, workspace: &str, pane: &str) -> Result<bool, Strin
     let Err(error) = herdr_close_pane(program, pane) else {
         return Ok(true);
     };
-    let list = listed(program, workspace)?;
-    let open = match &list {
-        Some(list) => panes(list)?.iter().any(|open| open.id == pane),
-        None => false,
-    };
-    match open {
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    match panes.iter().any(|open| open.id == pane) {
         true => Err(error),
         false => Ok(false),
     }
 }
 
-/// The names of the `panes` that are for another task than `number`: its agent, or a board that runs
-/// there, dispatched one from there with `placement = "split"`.
-fn neighbours(panes: &[Pane], number: &str) -> Vec<String> {
-    let other = |pane: &Pane| {
-        let label = pane.label?;
-        (rex::labelled_task(label)? != number).then(|| label.to_string())
-    };
-    panes.iter().filter_map(other).collect()
+/// Another task's agent that the board has on record as one pane of a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Neighbour {
+    /// Its task, as `T12`.
+    pub task: String,
+    pub pane: String,
+    pub worktree: PathBuf,
 }
 
-/// Whether the `workspace` of task `number` holds a pane of another one.
-pub(super) fn has_neighbours(program: &Path, workspace: &str, number: u64) -> Result<bool, String> {
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(false);
-    };
-    Ok(!neighbours(&panes(&list)?, &number.to_string()).is_empty())
+/// Task `number`, which has a workspace of its own on `worktree`, and who else the board has there.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Shared<'a> {
+    pub number: u64,
+    pub worktree: &'a Path,
+    pub neighbours: &'a [Neighbour],
+}
+
+impl Shared<'_> {
+    /// Whose `pane` is, when it is for another task: its label says so, or for one without such a label
+    /// the board does. It may be an agent, a reviewer, or a board that runs there.
+    fn other(&self, pane: &Pane) -> Option<String> {
+        if let Some(task) = pane.task() {
+            return (task != self.number.to_string()).then(|| pane.label.clone())?;
+        }
+        let is_there = |neighbour: &&Neighbour| {
+            neighbour.pane == pane.id
+                || pane.runs_in(&neighbour.worktree) && !pane.runs_in(self.worktree)
+        };
+        let neighbour = self.neighbours.iter().find(is_there)?;
+        Some(format!("{} in pane {}", neighbour.task, pane.id))
+    }
+}
+
+/// Whether `workspace` holds a pane of another task than the one it is for.
+pub(super) fn has_neighbours(
+    program: &Path,
+    workspace: &str,
+    shared: Shared<'_>,
+) -> Result<bool, String> {
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    Ok(panes.iter().any(|pane| shared.other(pane).is_some()))
+}
+
+/// Leave the panes of other tasks out of `list`: the id of the first.
+pub(super) fn drop_neighbours(
+    list: &mut Value,
+    shared: Shared<'_>,
+) -> Result<Option<String>, String> {
+    let mut others = panes(list)?.into_iter();
+    let first = others.find(|pane| shared.other(pane).is_some());
+    keep_panes(list, |pane| shared.other(pane).is_none());
+    Ok(first.map(|pane| pane.id))
 }
 
 /// Close what is the task's in a workspace of its own that another task's panes share by now, and
@@ -345,25 +455,18 @@ pub(super) fn close_beside(
     program: &Path,
     here: &HerdrHere,
     workspace: &str,
-    (number, worktree): (u64, &Path),
+    shared: Shared<'_>,
 ) -> Result<Option<WorkspaceClosed>, String> {
-    let Some(list) = listed(program, workspace)? else {
-        return Ok(None);
-    };
-    let panes = panes(&list)?;
-    let number = number.to_string();
-    let others = neighbours(&panes, &number);
+    let panes = listed(program, workspace)?.unwrap_or_default();
+    let others: Vec<_> = panes.iter().filter_map(|pane| shared.other(pane)).collect();
     if others.is_empty() {
         return Ok(None);
     }
     let mut done = WorkspaceClosed::default();
-    for pane in panes {
-        let ours = match pane.label.and_then(rex::labelled_task) {
-            Some(task) => task == number,
-            None => pane.runs_in(worktree) && here.pane.as_deref() != Some(pane.id),
-        };
-        if ours {
-            done.closed |= close_pane(program, workspace, pane.id)?;
+    for pane in panes.iter().filter(|pane| shared.other(pane).is_none()) {
+        let runs_tsk = here.pane.as_deref() == Some(&pane.id);
+        if pane.task().is_some() || pane.runs_in(shared.worktree) && !runs_tsk {
+            done.closed |= close_pane(program, workspace, &pane.id)?;
         }
     }
     done.left = Some(format!(

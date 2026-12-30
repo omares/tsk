@@ -855,8 +855,18 @@ pub(super) fn launch_here(
         created: made,
     };
     let mut pane_id = pane_id;
-    if splits && undo.created != Created::Nothing {
-        match host.open_agent_split(&agent, Path::new(&record.worktree)) {
+    let folder = Path::new(&record.worktree);
+    // A host that launches as a command opens such a pane with the launch.
+    let adds = pane_use == PaneUse::Add && !host.launches_as_command();
+    let opened = match undo.created != Created::Nothing {
+        true => splits.then(|| host.open_agent_split(&agent, folder)),
+        false => adds.then(|| {
+            let added = host.add_agent_pane(&pane_id, &agent, folder, &[])?;
+            Ok((record.session.clone(), added))
+        }),
+    };
+    if let Some(opened) = opened {
+        match opened {
             Ok((session, pane)) => {
                 // Whoever picks this up goes on in that pane instead of opening another one.
                 let _ = claim.note_session(LaunchStage::Created, &session);
@@ -865,6 +875,9 @@ pub(super) fn launch_here(
             }
             Err(reason) => {
                 let left = undo_launch(host, number, &record, &undo);
+                if let Some(previous) = &switched_from {
+                    let _ = host.leave_branch(project, &record.branch, previous);
+                }
                 let _ = leave_for_next(&claim, &undo, left.as_ref(), false);
                 let error = DispatchError::Host(reason);
                 return Err(noting_left(error, left.as_ref(), &undo, &record));
@@ -942,6 +955,9 @@ pub(super) fn launch_here(
             // Nothing records this launch: take back what it created, or `tsk clean` never could.
             let left = undo_launch(host, number, &record, &undo);
             let may_run = started == Started::Unknown;
+            if adds && !may_run {
+                let _ = host.close_review_pane(&pane_id);
+            }
             if let (Some(previous), false) = (&switched_from, may_run) {
                 let _ = host.leave_branch(project, &record.branch, previous);
             }

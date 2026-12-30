@@ -29,7 +29,7 @@ use super::{
     naming::workspace_label,
     record,
     system::in_place::is_project_folder,
-    AgentNaming, DispatchError, DispatchHost, HostKind, RootPaneError,
+    AgentNaming, DispatchError, DispatchHost, HostKind,
 };
 
 /// Where launch claims live, beside the store.
@@ -687,16 +687,12 @@ pub(super) fn leftover(
             let has_pane = herdr_pane::names_pane(&record.session);
             if record.host == AgentHost::Herdr && (note.shares_tab || has_pane) {
                 record.worktree = worktree.path.to_string_lossy().into_owned();
-                if has_pane {
-                    match host.find_agent(&record, Some(&note.agent)) {
-                        Ok(_) => return Ok(Leftover::Worktree(record)),
-                        Err(RootPaneError::WorkspaceGone(_)) => {}
-                        Err(RootPaneError::Failed(reason)) => {
-                            return Err(DispatchError::Host(reason))
-                        }
-                    }
-                }
-                record.session = herdr_pane::pending_id(&worktree.path);
+                let note = LaunchNote {
+                    record: record.clone(),
+                    ..note.clone()
+                };
+                let opened = host.launched_session(&note).map_err(DispatchError::Host)?;
+                record.session = opened.unwrap_or_else(|| herdr_pane::pending_id(&worktree.path));
                 return Ok(Leftover::Worktree(record));
             }
             // Opening a worktree that is open already answers with its workspace.

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use crate::domain::{Dispatch, HumanStatus};
+use crate::domain::{AgentHost, Dispatch, HumanStatus};
 use crate::git_base::{git_process_output, git_process_output_outliving_tsk};
 use crate::store::{StoreError, TaskStore};
 
@@ -166,11 +166,10 @@ impl SystemDispatchHost {
         if self.kind.agent_host() != Some(record.host) {
             return true;
         }
-        // Beside a recorded pane there may be other agents: only the task's own counts.
-        let agent = match rex::names_pane(&record.session) {
-            true => agent_prefix_of_branch(&record.branch),
-            false => None,
-        };
+        // Other agents may run beside it: only the task's own counts.
+        let shares = record.host == AgentHost::Herdr || rex::names_pane(&record.session);
+        let agent = shares.then(|| agent_prefix_of_branch(&record.branch));
+        let agent = agent.flatten();
         match self.find_agent_impl(record, agent.as_deref()) {
             Ok(found) => found.agent != PaneAgent::Absent,
             Err(RootPaneError::WorkspaceGone(_)) => false,

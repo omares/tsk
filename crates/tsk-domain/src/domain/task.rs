@@ -131,8 +131,8 @@ impl AgentHost {
             }
         }
         match Self::of_legacy_id(id) {
-            // One pane of a workspace it shares: `<workspace>/<pane>`.
-            Self::Herdr if id.contains('/') => "pane",
+            // One pane of a workspace it shares, `<workspace>/<pane>`, or one still to open.
+            Self::Herdr if id.contains('/') || id.starts_with("herdr-pending:") => "pane",
             host => host.noun(),
         }
     }
@@ -266,6 +266,14 @@ struct DispatchWire {
     env: Option<EnvId>,
     #[serde(default)]
     operation_id: Option<Uuid>,
+}
+
+impl Dispatch {
+    /// The Herdr workspace it runs in, its own or one that it has a pane of: `session` up to the pane.
+    pub fn herdr_workspace(&self) -> Option<&str> {
+        let is_open = self.host == AgentHost::Herdr && !self.session.starts_with("herdr-pending:");
+        is_open.then(|| self.session.split('/').next().unwrap_or_default())
+    }
 }
 
 impl From<DispatchWire> for Dispatch {
@@ -6639,6 +6647,9 @@ mod tests {
             ("session:a/window:b", "tab"),
             ("session:a/block:b", "pane"),
             ("rex-pending:/w/t1", "tab"),
+            ("w1/w1:p2", "pane"),
+            ("herdr-pending:/w/t1", "pane"),
+            (r"herdr-pending:C:\w\t1", "pane"),
         ] {
             assert_eq!(AgentHost::noun_of(id), noun, "{id}");
         }
