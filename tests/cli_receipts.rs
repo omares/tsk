@@ -61,7 +61,7 @@ fn status_receipts_name_the_change_and_what_it_released() {
     );
     assert_eq!(
         receipt(&dir, &["status", "T1", "started", "--json"]),
-        json!({"number": 1, "status": "started", "previous": "blocked"})
+        json!({"number": 1, "status": "started", "previous": "blocked", "no_launch": "no assignee"})
     );
     // The done starts T2, which ran after T1; nothing was dispatched, so `--clean` is null.
     assert_eq!(

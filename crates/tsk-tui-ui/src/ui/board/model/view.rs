@@ -311,6 +311,10 @@ impl BoardModel {
 
     /// Whether the peek's closing line names the assignee: not where an assignee filter or
     /// the `@name` View already says it.
+    pub(in crate::ui::board) fn has_agent_profiles(&self) -> bool {
+        !self.agent_names.is_empty()
+    }
+
     pub fn assignee_label_shown(&self) -> bool {
         match self.effective_lens() {
             BoardLens::Desk => !matches!(self.desk_filter.assignee, AssigneeFilter::Named(_)),

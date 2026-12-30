@@ -1,4 +1,5 @@
 mod after_picker;
+mod agentless;
 mod assign_picker;
 mod bulk_dispatch;
 #[cfg(unix)]

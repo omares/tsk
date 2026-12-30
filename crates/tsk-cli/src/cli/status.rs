@@ -263,8 +263,8 @@ pub(crate) fn launch_released_after_done(
 pub enum StartOutcome {
     /// A plain status change (or the task was already started).
     Status(StatusResult),
-    /// An assigned task started without a launch because dispatch cannot work here (outside
-    /// Herdr, or a desk task); the reason is printed, not refused.
+    /// A task started without a launch because nobody is assigned, or dispatch cannot work here
+    /// (outside Herdr, or a desk task); the reason is printed, not refused.
     NoLaunch(StatusResult, &'static str),
     /// The start dispatched (or, with `--again`, relaunched) the task's agent, which set it
     /// started.
@@ -314,8 +314,9 @@ pub fn run_started(
 
 /// Start a task the way the board's `ctrl+s` does, by `actor`:
 ///
-/// - unassigned, already started, done, archived, `--no-dispatch`, or the caller is the
-///   assigned agent itself: a plain status change;
+/// - already started, done, archived, `--no-dispatch`, or the caller is the assigned agent
+///   itself: a plain status change;
+/// - unassigned: a plain start that says so ([`StartOutcome::NoLaunch`]);
 /// - assigned and never dispatched: dispatch it, which sets started; outside Herdr or on the
 ///   desk it cannot launch, so it starts plainly and says why ([`StartOutcome::NoLaunch`]);
 /// - dispatched and the agent still running (or Herdr cannot say): a plain status change;
@@ -1326,14 +1327,39 @@ mod start_tests {
     }
 
     #[test]
-    fn an_unassigned_start_only_sets_the_status() {
-        let temp = Temp::new("unassigned");
-        let number = temp.task(false, false, HumanStatus::Ready);
+    fn an_unassigned_start_sets_the_status_and_says_that_nothing_launched() {
+        let quiet = StartFlags {
+            no_dispatch: true,
+            ..PLAIN
+        };
+        // `--no-dispatch` asked for no launch, and an agent that starts it works on it itself.
+        for (flags, actor, says) in [
+            (PLAIN, "you", true),
+            (quiet, "you", false),
+            (PLAIN, "builder", false),
+        ] {
+            let temp = Temp::new("unassigned");
+            let number = temp.task(false, false, HumanStatus::Ready);
+            let mut host = Host::default();
+            let outcome = temp.start(number, flags, actor, &mut host).expect("start");
+            let said = matches!(
+                outcome,
+                StartOutcome::NoLaunch(_, crate::dispatch::NO_LAUNCH_UNASSIGNED)
+            );
+            assert_eq!(said, says, "{actor}: {outcome:?}");
+            assert_eq!(temp.status(number), HumanStatus::Started);
+            assert_eq!(host.ran, 0);
+        }
+    }
+
+    /// An agent that was launched before the task lost its assignee may still be on it.
+    #[test]
+    fn an_unassigned_start_with_a_live_dispatch_says_nothing() {
+        let temp = Temp::new("unassigned-live");
+        let number = temp.task(false, true, HumanStatus::Ready);
         let mut host = Host::default();
         let outcome = temp.start(number, PLAIN, "you", &mut host).expect("start");
-        assert!(matches!(outcome, StartOutcome::Status(_)));
-        assert_eq!(temp.status(number), HumanStatus::Started);
-        assert_eq!(host.ran, 0);
+        assert!(matches!(outcome, StartOutcome::Status(_)), "{outcome:?}");
     }
 
     /// A person assignee (you, or a named person) never dispatches: a start only sets started,

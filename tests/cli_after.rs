@@ -267,7 +267,9 @@ fn a_done_starts_ready_tasks_it_released_across_projects() {
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        format!("status T{first} done first\nT{second} started · T{first} done\n"),
+        format!(
+            "status T{first} done first\nT{second} started · no launch: no assignee · T{first} done\n"
+        ),
     );
     assert_eq!(temp.status(second), HumanStatus::Started);
     assert_eq!(temp.status(third), HumanStatus::Open, "still waits on T2");

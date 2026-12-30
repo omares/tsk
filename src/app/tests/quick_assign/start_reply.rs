@@ -1432,14 +1432,11 @@ fn a_marked_set_outside_herdr_starts_and_names_the_rows_that_could_not_launch() 
     )
     .expect("start");
     assert_eq!(model.dispatch_prompt(), None);
-    let number = domain
-        .get(ids[0])
-        .and_then(|task| task.number)
-        .expect("number");
+    let (assigned, mine) = (number_of(&domain, ids[0]), number_of(&domain, ids[1]));
     assert_eq!(
         model.message().map(str::to_string),
         Some(format!(
-            "started · no launch: outside Herdr or Rex (T{number})"
+            "started · no launch: no assignee (T{mine}) · outside Herdr or Rex (T{assigned})"
         ))
     );
     let saved = temp.store.load().expect("reload");

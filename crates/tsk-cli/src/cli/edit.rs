@@ -11,7 +11,7 @@ use crate::cli::parser::TaskAddress;
 use crate::dispatch::exec::BaseChecks;
 use crate::domain::{
     block_text, Assignee, BlockField, BlockKind, BlockOn, DomainError, DomainState, EnvId,
-    TaskName, TaskScope,
+    HumanStatus, TaskName, TaskScope,
 };
 use uuid::Uuid;
 
@@ -52,7 +52,7 @@ pub struct EditResult {
 /// The fields an edit can change, as they stand after it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditedTask {
-    pub status: Option<crate::domain::HumanStatus>,
+    pub status: Option<HumanStatus>,
     pub assignee: Option<String>,
     pub thread: Option<String>,
     pub base: Option<String>,
@@ -62,6 +62,8 @@ pub struct EditedTask {
     pub after: Vec<TaskName>,
     /// Who an open block or review waits on, in its wire spelling.
     pub on: Option<String>,
+    /// Started and assigned to an agent that was never launched, though it could be.
+    pub unlaunched: bool,
 }
 
 fn edited_task(state: &DomainState, id: Uuid) -> EditedTask {
@@ -76,6 +78,11 @@ fn edited_task(state: &DomainState, id: Uuid) -> EditedTask {
             due: task.due.clone(),
             after: common::after_names(state, task),
             on: task.block.as_ref().map(|block| block.on.wire()),
+            unlaunched: task.status == HumanStatus::Started
+                && task.agent_assignee().is_some()
+                && task.dispatch.is_none()
+                && !task.archived
+                && task.scope != TaskScope::Global,
         })
 }
 

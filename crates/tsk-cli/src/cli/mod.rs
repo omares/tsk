@@ -904,7 +904,7 @@ fn run_edit(args: Vec<String>, context: &InvocationContext) -> CliOutput {
         };
         return match edit::run_many(&targets, fields, input.state_dir, context) {
             Ok(results) if json => presenter::edited_many_json(&results, &updated, compact),
-            Ok(results) => presenter::edited_many(results),
+            Ok(results) => presenter::edited_many(results, context),
             Err((error, task)) => presenter::edit_rejected(error, task),
         };
     }
@@ -930,7 +930,7 @@ fn run_edit(args: Vec<String>, context: &InvocationContext) -> CliOutput {
         context,
     ) {
         Ok(result) if json => presenter::edited_json(&result, &updated, compact),
-        Ok(result) => presenter::edited(result),
+        Ok(result) => presenter::edited(result, context),
         Err(error) => presenter::edit_rejected(error, task),
     }
 }

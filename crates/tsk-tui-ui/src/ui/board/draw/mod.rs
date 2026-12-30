@@ -500,6 +500,7 @@ fn draw_board_hits(frame: &mut Frame, model: &BoardModel) -> render::QueueHitMap
         thread_labels: model.row_label_dimensions().0,
         show_project_meta: model.row_label_dimensions().1,
         assignee_labels: model.assignee_label_shown(),
+        unassigned_labels: model.has_agent_profiles(),
         messages_hidden: model.messages_hidden(),
         projects: &queue_view.projects,
         projects_index: surface == BoardSurface::Projects

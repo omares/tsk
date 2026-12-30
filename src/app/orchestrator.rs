@@ -33,7 +33,8 @@ use crate::app::dispatch_flow::replies::{
     closing_candidates, deliver_closed_records, deliver_reply_after_start, reply_unblock_route,
 };
 use crate::app::dispatch_flow::start::{
-    approve_review, ask_before_starting_waiting, open_relaunch_card, route_board_start,
+    approve_review, ask_before_starting_waiting, newly_assigned, offer_launch, open_relaunch_card,
+    route_board_start, say_nothing_launched, started_without_agent, unassigned_starts,
 };
 use crate::app::dispatch_flow::{
     dispatch_running, launch_reviewer_from_board, report_released, run_board_dispatch,
@@ -702,6 +703,26 @@ pub(in crate::app) fn handle_board_intent_with_host(
         None
     };
 
+    // Started plainly, a task nobody is assigned to says that no agent is on it. On another
+    // machine the status row keeps telling of the link, and only the task's row says it.
+    let unassigned = match intent {
+        _ if here.is_none() => Vec::new(),
+        BoardIntent::PrimaryVerb => unassigned_starts(domain, model, false),
+        BoardIntent::SetStatus(HumanStatus::Started) => unassigned_starts(domain, model, true),
+        _ => Vec::new(),
+    };
+    let bulk = model.bulk_verb_active();
+    let said_before = model.message().map(str::to_string);
+    // A task that was started before it had an agent offers the launch once it gets one. Read
+    // before the save, which brings in what others assigned.
+    let may_assign = intent != BoardIntent::Undo && board_intent_may_persist(model, &intent);
+    let agentless = if here.is_some() && !save_recovery.is_pending() && may_assign {
+        started_without_agent(domain)
+    } else {
+        Vec::new()
+    };
+    let mut assigned = Vec::new();
+
     // A completion the reducer made starts what it released, decided in the save.
     let mut released = Vec::new();
     // On another machine than the store's, that one decides it, and says what it started.
@@ -717,6 +738,7 @@ pub(in crate::app) fn handle_board_intent_with_host(
             snapshot: snapshot_for_intent,
         },
         |state| {
+            assigned = newly_assigned(&agentless, state);
             let saved = match here {
                 Some(store) => save_releasing(store, state, &dispatches, host_kind, host)
                     .map(|started| released.extend(started)),
@@ -730,6 +752,9 @@ pub(in crate::app) fn handle_board_intent_with_host(
             store.adopt_settings(model);
             model.sync_from_domain(domain);
         }
+        let said = model.message().map(str::to_string);
+        let said = said.filter(|said| Some(said) != said_before.as_ref());
+        say_nothing_launched(domain, model, &unassigned, bulk, said);
         if let Some(note) = report_released(&released, name_agent).or(started_there) {
             model.set_message(note);
         }
@@ -843,6 +868,11 @@ pub(in crate::app) fn handle_board_intent_with_host(
                 // The reply is on disk already: say which half happened.
                 model.set_message("reply saved · not started: can't read the task store");
             }
+        }
+    }
+    if let Some(store) = here.filter(|_| outcome == IntentOutcome::Persisted) {
+        if !save_recovery.is_pending() {
+            offer_launch(store, domain, model, assigned, host_kind, host);
         }
     }
     // A launch that asked for its machine goes on once that very answer is saved. Without one a

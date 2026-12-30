@@ -423,6 +423,7 @@ fn fixture_model_on_tab<'a>(
         thread_labels: false,
         show_project_meta: true,
         assignee_labels: true,
+        unassigned_labels: false,
         messages_hidden: false,
         projects: &[],
         projects_index: false,

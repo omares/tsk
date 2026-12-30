@@ -496,7 +496,8 @@ tsk status T12 T205 T202 done
 
 | Task | `tsk status T12 started` |
 | --- | --- |
-| Unassigned, already started, done, or archived | Sets the status |
+| Already started, done, or archived | Sets the status |
+| Unassigned | Sets the status and prints `no launch: no assignee`, unless an agent starts it for itself |
 | Assigned, never dispatched | [Dispatches](#dispatch) it and prints `dispatched T12 to @claude in <worktree>` |
 | Assigned, never dispatched, but outside Herdr or Rex, or on the desk | Sets the status and prints `no launch: <reason>` |
 | Assigned, sent to [another machine](/docs/dispatch/#on-another-machine) | Dispatches it there, from any terminal. Without your approval it refuses with `not-approved` |
@@ -638,6 +639,7 @@ tsk edit <task>... [--title <title>] [--notes <notes> | --append-notes <text>] [
 - `--on` keeps the round, its text, checks, and replies. A task with no open block or review refuses with `not-blocked`.
 - Output is `edited T12 <title>`, plus `assigned T12 to @dana (not an agent profile)` for a person. Repeating the same values is safe.
 - `--append-notes` is not safe to repeat: a second run adds the text again. Read the task before retrying an uncertain result.
+- Assigning an agent to a started task that was never dispatched launches nothing. The output names the command that does: `tsk dispatch T12`.
 - Several tasks, such as `tsk edit T12 T205 --assignee claude`, change in one save, as one undo on the board. They take `--assignee`, `--unassign`, `--base`, `--clear-base`, `--env`, `--clear-env`, `--after`, `--clear-after`, and `--on`. Other flags take one task. Output is one `edited` line per task; `--json` prints a JSON array.
 
 **Refusals:** codes and exits in the [exit contract](#exit-contract).
@@ -1394,7 +1396,7 @@ tsk guide worker
 
 | Command | Fields |
 | --- | --- |
-| `status` | `number`, `status`, `previous`. When they apply: `released` (tasks a done started), `dispatch` (as for `dispatch`), `no_launch` (why an assigned start launched nothing), `delivered`, and `clean` (the `clean` receipt, or `null`). With `--reply`: `reply` (`kind`, `by`); with `--send` also `sent` and `send_note` |
+| `status` | `number`, `status`, `previous`. When they apply: `released` (tasks a done started), `dispatch` (as for `dispatch`), `no_launch` (why a start launched nothing), `delivered`, and `clean` (the `clean` receipt, or `null`). With `--reply`: `reply` (`kind`, `by`); with `--send` also `sent` and `send_note` |
 | `edit` | `number`, `status`, `title`, `updated` (the fields changed), and the new value of each changed `assignee`, `thread`, `base`, `env`, `due`, `after`, or `on` |
 | `steps` | `number`, `action`, `step` (`short_id`, `text`, `done`), `steps_done`, `steps_total`. `check` and `uncheck` give `steps`, a list, in place of `step` |
 | `checks` | `number`, `check`, `state`, and every check's `index`, `text`, and `state`. Pairs give `set` (each `check` and `state`) in place of `check` and `state` |

@@ -797,3 +797,47 @@ fn a_configured_me_name_reads_as_you_and_json_keeps_you() {
     assert_eq!(text.code, 0, "{text:?}");
     assert!(text.stdout.contains("@saeed"), "{}", text.stdout);
 }
+
+#[test]
+fn assigning_a_started_task_names_the_command_that_launches_its_agent() {
+    let dir = temp_state_dir("started-assignee");
+    let _guard = TempDirGuard(dir.clone());
+    fs::write(
+        dir.join("config.toml"),
+        "[agent.reviewer]\ncommand = [\"true\"]\n",
+    )
+    .expect("profiles");
+    let store = TaskStore::new(&dir);
+    let mut state = DomainState::new();
+    let scope = TaskScope::Project {
+        path: "/repos/app".into(),
+    };
+    let mut add = |title: &str, scope: TaskScope| {
+        state
+            .create(title, None, scope, ProvenanceOrigin::Manual, None)
+            .expect("create")
+    };
+    let started = [
+        add("in a project", scope.clone()),
+        add("on the desk", TaskScope::Global),
+    ];
+    add("not started", scope);
+    for id in started {
+        state
+            .set_status(id, tsk_tui::domain::HumanStatus::Started)
+            .expect("start");
+    }
+    store.reload_merge_save(&mut state).expect("save");
+
+    let output = edit(&dir, &["T1", "--assignee", "reviewer"]);
+    assert_eq!(
+        output.stdout,
+        "edited T1 in a project\nT1 is started without an agent: tsk dispatch T1 launches @reviewer\n"
+    );
+    // A desk task never launches, a ready one launches on its start, and a person never does.
+    for (task, name) in [("T2", "reviewer"), ("T3", "reviewer"), ("T1", "dana")] {
+        let output = edit(&dir, &[task, "--assignee", name]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(!output.stdout.contains("tsk dispatch"), "{}", output.stdout);
+    }
+}

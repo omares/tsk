@@ -51,6 +51,8 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `placement = "split"` in `config.toml` opens agents in a pane beside yours, in Rex and Herdr. `"minimized"` opens a minimized pane in Rex ([setting](https://gettsk.sh/docs/storage/#placement)).
 - A list completes projects, threads, assignees, branches, and tasks as you type a token on the quick-add line ([name list](https://gettsk.sh/docs/capture/#name-list)).
 - `@claude`, `#auth`, `+atlas`, `=main`, and `>T202` are short forms of the quick-add tokens, for names the board knows.
+- Starting an unassigned task says that no agent was launched, and its row reads `no assignee` while it is started ([start](https://gettsk.sh/docs/dispatch/#what-a-start-does)).
+- Assigning an agent to a started task offers to launch it ([assign a started task](https://gettsk.sh/docs/dispatch/#assign-a-started-task)).
 
 ### Changed
 

@@ -6,6 +6,7 @@ use crate::cli::add::FlagAddResult;
 use crate::cli::archive::{ArchiveResult, ProjectResult, ProjectTitleResult};
 use crate::cli::artifacts::{AddOutcome, ArtifactsDone, ArtifactsResult};
 use crate::cli::checks::ChecksResult;
+use crate::cli::context::InvocationContext;
 use crate::cli::edit::EditResult;
 use crate::cli::list::{ListFormat, ListOutput};
 use crate::cli::status::StatusResult;
@@ -568,15 +569,35 @@ fn person_line(task: TaskName, assignee: Option<&crate::domain::Assignee>) -> St
     }
 }
 
-/// `tsk edit T12 T205`: one row per task.
-pub fn edited_many(results: Vec<EditResult>) -> CliOutput {
-    joined(results.into_iter().map(edited))
+/// The line that offers the launch an assignment leaves out: the task was started before, so no
+/// start launches its agent any more. Empty when `actor` is that agent.
+fn launch_line(result: &EditResult, actor: &str) -> String {
+    match &result.assignee {
+        Some(assignee) if result.after.unlaunched && assignee.name != actor => {
+            let number = result.number;
+            format!(
+                "{number} is started without an agent: tsk dispatch {number} launches @{}\n",
+                terminal_text(&assignee.name)
+            )
+        }
+        _ => String::new(),
+    }
 }
 
-pub fn edited(result: EditResult) -> CliOutput {
+/// `tsk edit T12 T205`: one row per task.
+pub fn edited_many(results: Vec<EditResult>, context: &InvocationContext) -> CliOutput {
+    joined(results.into_iter().map(|result| edited(result, context)))
+}
+
+pub fn edited(result: EditResult, context: &InvocationContext) -> CliOutput {
+    // Only the board's own machine launches agents.
+    let launch = match context.home() {
+        None => launch_line(&result, &context.actor),
+        Some(_) => String::new(),
+    };
     CliOutput {
         stdout: format!(
-            "edited {} {}\n{}",
+            "edited {} {}\n{}{launch}",
             result.number,
             terminal_text(&result.title),
             person_line(result.number, result.assignee.as_ref())
