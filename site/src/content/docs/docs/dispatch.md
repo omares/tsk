@@ -155,7 +155,7 @@ An agent in a pane shares its Rex tab or Herdr workspace with you:
 An agent's own tab or workspace can be shared too: the agent may dispatch another task from it, or you may open the board there. Cleanup then closes only the finished task's panes, and the result names what stays:
 
 - A Rex tab stays while it holds another task's agent or reviewer, or the pane tsk runs in.
-- A Herdr workspace stays while it holds another task's agent or reviewer.
+- A Herdr workspace stays while it holds another task's agent, reviewer, or diff.
 - When only other tasks' panes are left in a Herdr workspace, a relaunch opens the agent beside them.
 
 ### Names

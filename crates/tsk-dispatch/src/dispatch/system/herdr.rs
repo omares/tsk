@@ -10,12 +10,27 @@ use super::super::{
     rex, CreatedWorktree, PaneAgent, PaneAnchor, PromptError, RenameError, RootPaneError,
 };
 
+/// Herdr's code for a workspace that is not there.
+pub(in crate::dispatch) const WORKSPACE_NOT_FOUND: &str = "workspace_not_found";
+
+/// Herdr's code for a pane without an agent.
+pub(in crate::dispatch) const AGENT_NOT_FOUND: &str = "agent_not_found";
+
+/// Herdr's code for a pane that is not there. Not yet confirmed on a real Herdr: should it have another
+/// name for this, a closed split pane refuses instead of reading as gone, which is the safe side.
+const PANE_NOT_FOUND: &str = "pane_not_found";
+
 pub(in crate::dispatch) fn herdr_error_code(stderr: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(stderr).ok()?;
     value
         .pointer("/error/code")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// Whether Herdr refused a call with the error `code`.
+pub(in crate::dispatch) fn herdr_refused_with(output: &Output, code: &str) -> bool {
+    !output.status.success() && herdr_error_code(&output.stderr).as_deref() == Some(code)
 }
 
 pub(in crate::dispatch) fn herdr_checkout_path(entry: &Value) -> Option<&str> {
@@ -85,9 +100,7 @@ pub(in crate::dispatch) fn herdr_pane_list(
         "herdr",
         HERDR_CALL_TIMEOUT,
     )?;
-    if !output.status.success()
-        && herdr_error_code(&output.stderr).as_deref() == Some("workspace_not_found")
-    {
+    if herdr_refused_with(&output, WORKSPACE_NOT_FOUND) {
         return Err(RootPaneError::WorkspaceGone(format!(
             "herdr workspace {workspace_id} not found"
         )));
@@ -313,17 +326,29 @@ pub(in crate::dispatch) fn herdr_pane_agent(
     pane_agent_outcome(output.status.success(), &output.stdout, &output.stderr)
 }
 
-/// `herdr pane get <pane_id>`: the pane, wherever it is, `None` when Herdr refuses to show it.
+/// `herdr pane get <pane_id>`, as Herdr answers it.
+fn herdr_pane_get_output(program: &Path, pane_id: &str) -> Result<Output, String> {
+    crate::process::output(
+        Command::new(program).args(["pane", "get", pane_id]),
+        "herdr",
+        HERDR_CALL_TIMEOUT,
+    )
+}
+
+/// The label and working directory of the pane `pane_id`.
+pub(super) fn herdr_pane_anchor(program: &Path, pane_id: &str) -> Result<PaneAnchor, String> {
+    let output = herdr_pane_get_output(program, pane_id)?;
+    herdr_json(output).map(|value| pane_anchor_of(&value))
+}
+
+/// The pane `pane_id`, wherever it is. Only Herdr's own [`PANE_NOT_FOUND`] is `None`: after any other
+/// failure the pane may still be open.
 pub(in crate::dispatch) fn herdr_pane_get(
     program: &Path,
     pane_id: &str,
 ) -> Result<Option<Value>, String> {
-    let output = crate::process::output(
-        Command::new(program).args(["pane", "get", pane_id]),
-        "herdr",
-        HERDR_CALL_TIMEOUT,
-    )?;
-    if !output.status.success() && herdr_error_code(&output.stderr).is_some() {
+    let output = herdr_pane_get_output(program, pane_id)?;
+    if herdr_refused_with(&output, PANE_NOT_FOUND) {
         return Ok(None);
     }
     let pane = herdr_json(output)?.pointer("/result/pane").cloned();
@@ -396,7 +421,7 @@ pub(in crate::dispatch) fn rename_outcome(success: bool, stderr: &[u8]) -> Resul
         return Ok(());
     }
     match herdr_error_code(stderr).as_deref() {
-        Some("agent_name_taken" | "agent_not_found") => {
+        Some("agent_name_taken" | AGENT_NOT_FOUND) => {
             Err(RenameError::Refused(herdr_failure(stderr)))
         }
         _ => Err(RenameError::Failed(herdr_failure(stderr))),
@@ -410,7 +435,7 @@ pub(in crate::dispatch) fn pane_agent_outcome(
     stderr: &[u8],
 ) -> Result<PaneAgent, String> {
     if !success {
-        if herdr_error_code(stderr).as_deref() == Some("agent_not_found") {
+        if herdr_error_code(stderr).as_deref() == Some(AGENT_NOT_FOUND) {
             return Ok(PaneAgent::Absent);
         }
         return Err(herdr_failure(stderr));

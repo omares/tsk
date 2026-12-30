@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::domain::{herdr_place, HERDR_PENDING_PREFIX};
 
 use super::{
-    diff::is_side_pane_label,
+    diff::diffed_task,
     review::is_review_of,
     rex::{self, Closing},
     system::herdr::{
@@ -75,16 +75,22 @@ struct Pane {
 
 impl Pane {
     fn read(pane: &Value) -> Option<Self> {
+        let id = pane.get("pane_id").and_then(Value::as_str);
+        let id = id.filter(|id| !id.is_empty())?;
+        Some(Self::with_id(id, pane))
+    }
+
+    fn with_id(id: &str, pane: &Value) -> Self {
         let text = |field: &str| {
             let text = pane.get(field).and_then(Value::as_str);
             text.filter(|text| !text.is_empty())
         };
         let cwds = [text("cwd"), text("foreground_cwd")];
-        Some(Self {
-            id: text("pane_id")?.to_string(),
+        Self {
+            id: id.to_string(),
             label: text("label").map(str::to_string),
             cwds: cwds.into_iter().flatten().map(PathBuf::from).collect(),
-        })
+        }
     }
 
     fn runs_in(&self, worktree: &Path) -> bool {
@@ -96,9 +102,11 @@ impl Pane {
         !self.cwds.is_empty() && !self.runs_in(worktree)
     }
 
-    /// The number of the task whose agent or reviewer its label names.
+    /// The number of the task whose agent, reviewer or diff its label names. Rex does not count a diff
+    /// as its task's.
     fn task(&self) -> Option<&str> {
-        self.label.as_deref().and_then(rex::labelled_task)
+        let label = self.label.as_deref()?;
+        rex::labelled_task(label).or_else(|| diffed_task(label))
     }
 
     fn is_review_of(&self, number: u64) -> bool {
@@ -229,8 +237,7 @@ fn agent_pane<'a>(
 
 /// Whether the agent runs in `pane`, whose label is not the agent's. `None` when nothing tells.
 fn runs_agent(program: &Path, pane: &Pane, wanted: Wanted<'_>) -> Result<Option<bool>, String> {
-    let label = pane.label.as_deref();
-    if pane.task().is_some() || label.is_some_and(is_side_pane_label) {
+    if pane.task().is_some() {
         return Ok(Some(false));
     }
     let outside = |worktree| pane.runs_outside(worktree);
@@ -245,11 +252,10 @@ fn runs_agent(program: &Path, pane: &Pane, wanted: Wanted<'_>) -> Result<Option<
 /// Refuse when the pane `recorded`, which its workspace does not list, is open in another one and may
 /// be the agent's.
 fn refuse_moved(program: &Path, recorded: &str, wanted: Wanted<'_>) -> Result<(), String> {
-    let Some(mut found) = herdr_pane_get(program, recorded)? else {
+    let Some(found) = herdr_pane_get(program, recorded)? else {
         return Ok(());
     };
-    found["pane_id"] = recorded.into();
-    let pane = Pane::read(&found).ok_or("herdr described no pane")?;
+    let pane = Pane::with_id(recorded, &found);
     if !wanted.labels(&pane) && runs_agent(program, &pane, wanted)? == Some(false) {
         return Ok(());
     }
@@ -346,12 +352,6 @@ pub(super) fn close(
         ..Wanted::default()
     };
     let agent = agent_pane(program, &panes, recorded, wanted)?;
-    let lost = agent.is_none() && panes.iter().any(|pane| pane.id == recorded);
-    if closing == Closing::Launch && lost {
-        return Err(format!(
-            "herdr pane {recorded} lost the name of its agent; close it yourself"
-        ));
-    }
     // The agent's own goes last: tsk may run in it.
     let reviewers = reviewers(&panes, number, worktree).filter(|_| closing == Closing::Dispatch);
     let own = agent.map(|pane| pane.id.as_str());
@@ -410,7 +410,7 @@ pub(super) struct Shared<'a> {
 
 impl Shared<'_> {
     /// Whose `pane` is, when it is for another task: its label says so, or for one without such a label
-    /// the board does. It may be an agent, a reviewer, or a board that runs there.
+    /// the board does. It may be an agent, a reviewer, a diff, or a board there.
     fn other(&self, pane: &Pane) -> Option<String> {
         if let Some(task) = pane.task() {
             return (task != self.number.to_string()).then(|| pane.label.clone())?;

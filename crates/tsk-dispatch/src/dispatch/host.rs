@@ -20,7 +20,9 @@ use serde_json::Value;
 use super::herdr_pane::{self, HerdrHere};
 use super::naming::Rename;
 use super::system::git::{canonical_cleanup_path, same_path};
-use super::system::herdr::{herdr_checkout_path, herdr_error_code, herdr_json};
+use super::system::herdr::{
+    herdr_checkout_path, herdr_json, herdr_refused_with, AGENT_NOT_FOUND, WORKSPACE_NOT_FOUND,
+};
 use super::AgentNaming;
 
 /// Which terminal host this invocation runs inside.
@@ -294,11 +296,11 @@ fn herdr_workspace_checkout(
         "herdr",
         super::HERDR_CALL_TIMEOUT,
     )?;
+    if herdr_refused_with(&output, WORKSPACE_NOT_FOUND) {
+        return Ok(None);
+    }
     if !output.status.success() {
-        return match herdr_error_code(&output.stderr).as_deref() {
-            Some("workspace_not_found") => Ok(None),
-            _ => Err(herdr_json(output).expect_err("a failed call")),
-        };
+        return Err(herdr_json(output).expect_err("a failed call"));
     }
     let value = serde_json::from_slice::<Value>(&output.stdout).unwrap_or(Value::Null);
     Ok(Some(
@@ -351,8 +353,7 @@ fn herdr_rename_agent(naming: &AgentNaming, left: Duration) -> Rename {
         Ok(output) => output,
         Err(error) => return Rename::Final(Err(error)),
     };
-    let undetected = !output.status.success()
-        && herdr_error_code(&output.stderr).as_deref() == Some("agent_not_found");
+    let undetected = herdr_refused_with(&output, AGENT_NOT_FOUND);
     let result = herdr_json(output).map(|_| ());
     match result {
         Err(error) if undetected => Rename::Undetected(error),

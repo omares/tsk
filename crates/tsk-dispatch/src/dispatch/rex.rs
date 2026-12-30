@@ -2401,7 +2401,7 @@ pub fn close_workspace(
 pub enum Closing {
     /// Its dispatch is cleaned up, the task's reviewers with it.
     Dispatch,
-    /// Its launch is taken back: the agent was just started there, so not finding it is unsure.
+    /// Its launch is taken back, and only what that opened closes: reviewers stay.
     Launch,
 }
 
@@ -2437,6 +2437,7 @@ fn close_agent_tab(
             done.closed |= close_exited_reviewers(program, found, None, number, worktree)?;
         }
         let own = own_agent_panes(program, found, &ours, here, worktree)?;
+        // The agent was just started there, so not finding it is unsure.
         if own.is_empty() && closing == Closing::Launch {
             return Err(format!(
                 "rex tab {tab} holds {}, and tsk cannot tell which pane this launch opened; close \

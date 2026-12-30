@@ -19,9 +19,10 @@ use super::git::system_remove_git_worktree;
 use super::herdr::{
     created_worktree_from_value, herdr_agent_pane, herdr_agent_pane_labelled, herdr_close_pane,
     herdr_json, herdr_label_pane_with, herdr_missing_builder_pane, herdr_only_side_panes,
-    herdr_pane_agent, herdr_pane_is_shell, herdr_pane_list, herdr_review_pane_entry,
-    herdr_review_pane_state, herdr_split_right, herdr_string, pane_anchor_of, prompt_outcome,
-    rename_outcome, HERDR_CALL_TIMEOUT, HERDR_LABEL_TIMEOUT, HERDR_WORKTREE_TIMEOUT,
+    herdr_pane_agent, herdr_pane_anchor, herdr_pane_is_shell, herdr_pane_list,
+    herdr_review_pane_entry, herdr_review_pane_state, herdr_split_right, herdr_string,
+    prompt_outcome, rename_outcome, HERDR_CALL_TIMEOUT, HERDR_LABEL_TIMEOUT,
+    HERDR_WORKTREE_TIMEOUT,
 };
 use super::{in_place::task_name, SystemDispatchHost};
 
@@ -606,12 +607,7 @@ impl SystemDispatchHost {
         if self.rex() {
             return Ok(PaneAnchor::default());
         }
-        let output = crate::process::output(
-            Command::new(&self.herdr).args(["pane", "get", pane_id]),
-            "herdr",
-            HERDR_CALL_TIMEOUT,
-        )?;
-        herdr_json(output).map(|value| pane_anchor_of(&value))
+        herdr_pane_anchor(&self.herdr, pane_id)
     }
 
     pub(super) fn rename_agent_impl(
@@ -718,7 +714,16 @@ impl SystemDispatchHost {
         if herdr_pane::names_pane(&record.session) {
             return herdr_pane::close(&self.herdr, &record.session, task, closing);
         }
-        let shared = self.shared(&record.session, number, Path::new(&record.worktree))?;
+        let shared = match closing {
+            rex::Closing::Dispatch => self.shared(&record.session, number, task.1)?,
+            // Nobody is on record in a workspace that was just made, and taking the launch back has to
+            // work while the store cannot be read.
+            rex::Closing::Launch => Shared {
+                number,
+                worktree: task.1,
+                neighbours: Vec::new(),
+            },
+        };
         match herdr_pane::close_beside(&self.herdr, &self.herdr_here, &record.session, &shared)? {
             Some(closed) => Ok(closed),
             None => self.close_workspace_impl(&record.session),

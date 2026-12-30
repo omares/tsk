@@ -769,6 +769,7 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   pane's id to another, so a pane counts only with the task's agent name, never by its id alone. One that
   still has the recorded id and cannot be ruled out is an error, never a gone agent
   (`herdr_pane::agent_pane`): gone would start a second agent, or remove the worktree under it.
+  Of a pane that its workspace does not list, only the code `pane_not_found` says that it is gone.
 - A split in the workspace of a Herdr dispatch outlives it: with another task's pane there, cleanup
   closes only the task's own panes (`DispatchHost::shares_workspace`) and git removes the worktree. The
   store tells of such a pane also when its label is gone, read at that moment and not when the cleanup
