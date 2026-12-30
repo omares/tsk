@@ -1052,7 +1052,7 @@ fn a_command_session_host_records_its_session_and_types_nothing() {
     assert_eq!(result.naming, None, "the session is labelled at launch");
     assert!(host.runs.is_empty(), "nothing is typed into a pane");
     let (label, worktree, command) = &host.sessions[0];
-    assert_eq!(label, &format!("t{number}-implementer"));
+    assert_eq!(label, &format!("t{number}-implementer ship-dispatch"));
     assert_eq!(worktree, Path::new("/tmp/worktree"));
     assert_eq!(host.launchers.len(), 1);
     let written = host

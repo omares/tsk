@@ -740,6 +740,10 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   (`session:…/block:…`, `rex::Place::Pane`). Of a shared tab only that pane is the agent's, or one
   labelled for the task that runs in its worktree once the recorded one is not. A neighbour under
   any other label is never asked what it runs.
+- A Rex label may go on with the job after the agent name (`naming::job_label`). Lookups compare what
+  `rex::label_of` gives, the name alone: the title may change, and older launches have no job. The
+  agent's own tab has the job in the tab's label, a pane in a shared tab in its own. No lookup reads a
+  tab's label.
 - Labels carry a task number, and two boards may share a tab: beside a recorded pane, one counts or
   is closed only when it runs in the record's worktree (`rex::runs_where`). On macOS Rex shows only
   `login` of an agent, so its resume record tells. An agent whose place stays unknown refuses. A

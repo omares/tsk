@@ -31,7 +31,7 @@ use super::{
         launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
     },
     naming::{
-        agent_name, approved_brief, free_branch, rendered_artifacts, rendered_steps,
+        agent_name, approved_brief, free_branch, job_label, rendered_artifacts, rendered_steps,
         workspace_label, DispatchNames,
     },
     rex,
@@ -913,6 +913,13 @@ pub(super) fn launch_here(
         shares_tab: pane_use.shares_tab(),
         undo: Some(undo.clone()),
     };
+    let titled = job_label(&agent, &task.title);
+    let label = match pane_use {
+        PaneUse::New(_) => &titled,
+        // A pane in a shared tab says the job itself; in the agent's own tab, the tab does.
+        _ if rex::names_pane(&record.session) => &titled,
+        _ => &agent,
+    };
     let launch = run_launch(
         host,
         platform,
@@ -920,7 +927,7 @@ pub(super) fn launch_here(
         &launcher,
         (&record.session, &pane_id, pane_use),
         &rendered,
-        (&agent, Path::new(&record.worktree)),
+        (label, Path::new(&record.worktree)),
         // A relaunch's new tab goes back to the recorded tab's session while it is open.
         relaunched.map(|record| record.session.as_str()),
         &|| {

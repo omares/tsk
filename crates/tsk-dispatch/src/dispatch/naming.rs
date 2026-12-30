@@ -177,6 +177,44 @@ pub fn agent_name(number: u64, assignee: &str) -> String {
     name.trim_end_matches('-').to_string()
 }
 
+/// Words that say nothing about the job in a [`job_label`].
+const FILLER: &[&str] = &[
+    "a", "after", "also", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "does",
+    "for", "from", "has", "have", "in", "into", "is", "it", "its", "of", "on", "onto", "or",
+    "should", "so", "that", "the", "their", "then", "there", "these", "this", "those", "to", "was",
+    "were", "when", "which", "while", "will", "with",
+];
+
+/// Most words of the title in a [`job_label`].
+const JOB_WORDS: usize = 3;
+
+/// `agent` ([`agent_name`]) with what it works on: `t14-claude fix-wording-labels`. The words come
+/// from the title, without filler words and without the number of another task that leads it
+/// (`T22: …`). A title without words leaves the name alone.
+pub(super) fn job_label(agent: &str, title: &str) -> String {
+    let title = title.trim();
+    let title = match title.split_once(':') {
+        Some((lead, rest)) if is_handle(lead.trim_end()) => rest,
+        _ => title,
+    };
+    let title = title.replace(['\'', '’'], "");
+    let words = alphanumeric_words(&title).into_iter().map(|(_, word)| word);
+    let (filler, telling): (Vec<_>, Vec<_>) =
+        words.partition(|word| FILLER.contains(&word.to_lowercase().as_str()));
+    let mut kept = if telling.is_empty() { filler } else { telling };
+    kept.truncate(JOB_WORDS);
+    match cut_title(&kept.join(" ")).0 {
+        job if job.is_empty() => agent.to_string(),
+        job => format!("{agent} {job}"),
+    }
+}
+
+/// Whether `text` is a task's handle, such as `T22`.
+fn is_handle(text: &str) -> bool {
+    text.strip_prefix(['T', 't'])
+        .is_some_and(|number| number.parse::<u64>().is_ok())
+}
+
 /// The `{artifacts}` value: one line per artifact, `- <label>: <target>`, or `- <target>`
 /// without a label. Empty when the task has none.
 pub(super) fn rendered_artifacts(task: &Task) -> String {
