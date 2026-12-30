@@ -1762,9 +1762,15 @@ pub(super) fn labelled_task(label: &str) -> Option<&str> {
 
 /// The number in `t<digits>-<profile>`, the label [`super::agent_name`] gives.
 pub(super) fn agent_task(label: &str) -> Option<&str> {
-    let (number, profile) = label.strip_prefix('t')?.split_once('-')?;
+    let (number, profile) = split_agent_name(label)?;
+    (!profile.is_empty()).then_some(number)
+}
+
+/// The number and the profile in `t<digits>-<profile>`, or in the prefix `t<digits>-` of it.
+pub(super) fn split_agent_name(name: &str) -> Option<(&str, &str)> {
+    let (number, profile) = name.strip_prefix('t')?.split_once('-')?;
     let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
-    (digits && !profile.is_empty()).then_some(number)
+    digits.then_some((number, profile))
 }
 
 /// Whether `label` is one that [`super::agent_name`] gives.

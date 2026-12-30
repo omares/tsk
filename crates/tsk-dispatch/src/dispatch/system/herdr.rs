@@ -137,7 +137,9 @@ pub(in crate::dispatch) fn herdr_agent_pane_labelled(
 /// Whether a pane labelled `label` is a reviewer's or a diff's, or that of the agent of another task
 /// than the one `agent` is named for.
 fn is_not_builder(label: &str, agent: Option<&str>) -> bool {
-    let task = agent.and_then(|agent| Some(agent.strip_prefix('t')?.split_once('-')?.0));
+    let task = agent
+        .and_then(rex::split_agent_name)
+        .map(|(number, _)| number);
     super::super::diff::is_side_pane_label(label)
         || (task.is_some() && rex::agent_task(label).is_some_and(|other| Some(other) != task))
 }

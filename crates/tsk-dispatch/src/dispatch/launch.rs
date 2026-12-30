@@ -858,17 +858,18 @@ pub(super) fn launch_here(
     let folder = Path::new(&record.worktree);
     // A host that launches as a command opens such a pane with the launch.
     let adds = pane_use == PaneUse::Add && !host.launches_as_command();
-    let opened = match undo.created != Created::Nothing {
-        true => splits.then(|| host.open_agent_split(&agent, folder)),
-        false => adds.then(|| {
-            let added = host.add_agent_pane(&pane_id, &agent, folder, &[])?;
-            Ok((record.session.clone(), added))
-        }),
+    let opened = if splits && undo.created != Created::Nothing {
+        Some(host.open_agent_split(&agent, folder))
+    } else if adds && undo.created == Created::Nothing {
+        let added = host.add_agent_pane(&pane_id, &agent, folder, &[]);
+        Some(added.map(|pane| (record.session.clone(), pane)))
+    } else {
+        None
     };
     if let Some(opened) = opened {
         match opened {
             Ok((session, pane)) => {
-                // Whoever picks this up goes on in that pane instead of opening another one.
+                // Whoever picks this up goes on in a split's pane instead of opening another one.
                 let _ = claim.note_session(LaunchStage::Created, &session);
                 record.session = session;
                 pane_id = pane;

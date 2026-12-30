@@ -132,7 +132,7 @@ impl AgentHost {
         }
         match Self::of_legacy_id(id) {
             // One pane of a workspace it shares, `<workspace>/<pane>`, or one still to open.
-            Self::Herdr if id.contains('/') || id.starts_with("herdr-pending:") => "pane",
+            Self::Herdr if id.contains('/') || id.starts_with(HERDR_PENDING_PREFIX) => "pane",
             host => host.noun(),
         }
     }
@@ -268,11 +268,26 @@ struct DispatchWire {
     operation_id: Option<Uuid>,
 }
 
+/// Leads the recorded id of a Herdr pane that has not opened yet, with the worktree behind it.
+pub const HERDR_PENDING_PREFIX: &str = "herdr-pending:";
+
+/// The workspace that a Herdr dispatch is recorded in as `session`, and its pane there when it shares
+/// that workspace. `None` for a pane that has not opened yet.
+pub fn herdr_place(session: &str) -> Option<(&str, Option<&str>)> {
+    if session.starts_with(HERDR_PENDING_PREFIX) {
+        return None;
+    }
+    Some(match session.split_once('/') {
+        Some((workspace, pane)) => (workspace, Some(pane)),
+        None => (session, None),
+    })
+}
+
 impl Dispatch {
-    /// The Herdr workspace it runs in, its own or one that it has a pane of: `session` up to the pane.
+    /// The Herdr workspace it runs in, its own or one that it has a pane of.
     pub fn herdr_workspace(&self) -> Option<&str> {
-        let is_open = self.host == AgentHost::Herdr && !self.session.starts_with("herdr-pending:");
-        is_open.then(|| self.session.split('/').next().unwrap_or_default())
+        let place = herdr_place(&self.session).filter(|_| self.host == AgentHost::Herdr);
+        place.map(|(workspace, _)| workspace)
     }
 }
 

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::domain::{herdr_place, HERDR_PENDING_PREFIX};
+
 use super::{
     diff::is_side_pane_label,
     review::is_review_of,
@@ -18,9 +20,6 @@ use super::{
     },
     PaneAgent, RootPaneError, WorkspaceClosed,
 };
-
-/// Leads a workspace id whose pane has not opened yet, with the worktree behind it.
-pub(super) const PENDING_PREFIX: &str = "herdr-pending:";
 
 /// Where in Herdr tsk runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,20 +39,18 @@ impl HerdrHere {
 
 /// The provisional id of the pane for `worktree`, until it opens.
 pub(super) fn pending_id(worktree: &Path) -> String {
-    format!("{PENDING_PREFIX}{}", worktree.display())
+    format!("{HERDR_PENDING_PREFIX}{}", worktree.display())
 }
 
 /// Whether a recorded workspace id is one pane, open or still to open.
 pub(super) fn names_pane(session: &str) -> bool {
-    session.starts_with(PENDING_PREFIX) || recorded(session).is_some()
+    session.starts_with(HERDR_PENDING_PREFIX) || recorded(session).is_some()
 }
 
 /// The workspace and pane that `session` names.
 pub(super) fn recorded(session: &str) -> Option<(&str, &str)> {
-    if rex::is_session_id(session) || session.starts_with(PENDING_PREFIX) {
-        return None;
-    }
-    session.split_once('/')
+    let (workspace, pane) = herdr_place(session).filter(|_| !rex::is_session_id(session))?;
+    Some((workspace, pane?))
 }
 
 /// What a dispatch recorded as `session` is recorded as once its agent runs in `pane`.
@@ -115,7 +112,7 @@ pub(super) fn keep_panes_in(list: &mut Value, worktree: &Path) {
     keep_panes(list, |pane| pane.runs_in(worktree));
 }
 
-fn keep_panes(list: &mut Value, keep: impl Fn(&Pane) -> bool) {
+fn keep_panes(list: &mut Value, mut keep: impl FnMut(&Pane) -> bool) {
     let listed = list.pointer_mut("/result/panes");
     if let Some(listed) = listed.and_then(Value::as_array_mut) {
         listed.retain(|pane| Pane::read(pane).is_some_and(|pane| keep(&pane)));
@@ -128,11 +125,11 @@ fn panes(list: &Value) -> Result<Vec<Pane>, String> {
     Ok(listed.iter().filter_map(Pane::read).collect())
 }
 
-/// The panes of `workspace`, `None` when there is no such workspace.
-fn listed(program: &Path, workspace: &str) -> Result<Option<Vec<Pane>>, String> {
+/// The panes of `workspace`, none when there is no such workspace.
+fn listed(program: &Path, workspace: &str) -> Result<Vec<Pane>, String> {
     match herdr_pane_list(program, workspace) {
-        Ok(list) => panes(&list).map(Some),
-        Err(RootPaneError::WorkspaceGone(_)) => Ok(None),
+        Ok(list) => panes(&list),
+        Err(RootPaneError::WorkspaceGone(_)) => Ok(Vec::new()),
         Err(RootPaneError::Failed(reason)) => Err(reason),
     }
 }
@@ -178,7 +175,7 @@ pub(super) fn find(
 ) -> Result<(String, Option<String>), RootPaneError> {
     let gone = || RootPaneError::WorkspaceGone(format!("herdr pane {session} is gone"));
     let (workspace, recorded) = recorded(session).ok_or_else(gone)?;
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     let pane = agent_pane(program, &panes, recorded, wanted)?.ok_or_else(gone)?;
     Ok((pane.id.clone(), pane.label.clone()))
 }
@@ -196,7 +193,7 @@ pub(super) fn find_unrecorded(
         worktree: Some(worktree),
         ..Wanted::default()
     };
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     let left = panes.iter().find(|pane| wanted.labels_here(pane));
     Ok(left.map(|pane| format!("{workspace}/{}", pane.id)))
 }
@@ -276,8 +273,8 @@ pub(super) fn open(
         .place()
         .ok_or("tsk does not know which Herdr pane it runs in")?;
     let beside = last.filter(|last| {
-        let panes = listed(program, workspace).ok().flatten();
-        panes.is_some_and(|panes| panes.iter().any(|pane| pane.id == *last))
+        let panes = listed(program, workspace);
+        panes.is_ok_and(|panes| panes.iter().any(|pane| pane.id == *last))
     });
     let pane = open_beside(program, beside.unwrap_or(own), agent, worktree)?;
     Ok((format!("{workspace}/{pane}"), pane))
@@ -309,7 +306,7 @@ pub(super) fn is_open(
     let Some((workspace, recorded)) = recorded(session) else {
         return Ok(false);
     };
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     if number.is_some_and(|number| reviewers(&panes, number, worktree).next().is_some()) {
         return Ok(true);
     }
@@ -342,7 +339,7 @@ pub(super) fn close(
     let Some((workspace, recorded)) = recorded(session) else {
         return Ok(done);
     };
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     let wanted = Wanted {
         number: Some(number),
         worktree: Some(worktree),
@@ -375,7 +372,7 @@ pub(super) fn close_reviewers(
     let Some((workspace, _)) = recorded(session) else {
         return Ok(());
     };
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     for pane in reviewers(&panes, number, worktree) {
         close_pane(program, workspace, &pane.id)?;
     }
@@ -387,7 +384,7 @@ fn close_pane(program: &Path, workspace: &str, pane: &str) -> Result<bool, Strin
     let Err(error) = herdr_close_pane(program, pane) else {
         return Ok(true);
     };
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     match panes.iter().any(|open| open.id == pane) {
         true => Err(error),
         false => Ok(false),
@@ -404,11 +401,11 @@ pub(super) struct Neighbour {
 }
 
 /// Task `number`, which has a workspace of its own on `worktree`, and who else the board has there.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Shared<'a> {
     pub number: u64,
     pub worktree: &'a Path,
-    pub neighbours: &'a [Neighbour],
+    pub neighbours: Vec<Neighbour>,
 }
 
 impl Shared<'_> {
@@ -431,21 +428,23 @@ impl Shared<'_> {
 pub(super) fn has_neighbours(
     program: &Path,
     workspace: &str,
-    shared: Shared<'_>,
+    shared: &Shared<'_>,
 ) -> Result<bool, String> {
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     Ok(panes.iter().any(|pane| shared.other(pane).is_some()))
 }
 
 /// Leave the panes of other tasks out of `list`: the id of the first.
-pub(super) fn drop_neighbours(
-    list: &mut Value,
-    shared: Shared<'_>,
-) -> Result<Option<String>, String> {
-    let mut others = panes(list)?.into_iter();
-    let first = others.find(|pane| shared.other(pane).is_some());
-    keep_panes(list, |pane| shared.other(pane).is_none());
-    Ok(first.map(|pane| pane.id))
+pub(super) fn drop_neighbours(list: &mut Value, shared: &Shared<'_>) -> Option<String> {
+    let mut first = None;
+    keep_panes(list, |pane| {
+        let is_other = shared.other(pane).is_some();
+        if is_other {
+            first.get_or_insert_with(|| pane.id.clone());
+        }
+        !is_other
+    });
+    first
 }
 
 /// Close what is the task's in a workspace of its own that another task's panes share by now, and
@@ -455,9 +454,9 @@ pub(super) fn close_beside(
     program: &Path,
     here: &HerdrHere,
     workspace: &str,
-    shared: Shared<'_>,
+    shared: &Shared<'_>,
 ) -> Result<Option<WorkspaceClosed>, String> {
-    let panes = listed(program, workspace)?.unwrap_or_default();
+    let panes = listed(program, workspace)?;
     let others: Vec<_> = panes.iter().filter_map(|pane| shared.other(pane)).collect();
     if others.is_empty() {
         return Ok(None);

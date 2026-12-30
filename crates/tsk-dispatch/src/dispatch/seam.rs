@@ -214,7 +214,7 @@ pub trait DispatchHost {
         Err("checking a recorded dispatch is not supported".into())
     }
     /// The workspace an interrupted launch sent its agent to, `None` when it never opened one or
-    /// that one is closed.
+    /// that one is closed. For a launch that stopped before that, the pane it opened to send it to.
     /// Only a host that launches as a command learns the id after the launch: it looks for a tab
     /// with the agent's name that was not there before ([`Self::tabs_named`]).
     fn launched_session(&mut self, note: &LaunchNote) -> Result<Option<String>, String> {
@@ -474,7 +474,8 @@ pub trait DispatchHost {
         Err("this host cannot replace an agent pane".into())
     }
     /// Open a new pane running `command` in `worktree`, labelled `label`, beside `anchor` in its
-    /// session, after the agent's own pane was closed: the new pane id. Nothing is closed.
+    /// session, after the agent's own pane was closed: the new pane id. Nothing is closed. A host
+    /// that types the launch line opens a shell there, whatever `command` is.
     fn add_agent_pane(
         &mut self,
         _anchor: &str,
@@ -544,7 +545,7 @@ pub trait DispatchHost {
             "this host cannot open a reviewer pane".into(),
         ))
     }
-    /// Close only the reviewer pane or block `pane_id` (used to roll back a failed launch).
+    /// Close only the pane or block `pane_id`, a reviewer's or one that a failed launch added.
     fn close_review_pane(&mut self, _pane_id: &str) -> Result<(), String> {
         Err("this host cannot close a reviewer pane".into())
     }
