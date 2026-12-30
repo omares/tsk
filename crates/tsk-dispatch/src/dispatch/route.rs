@@ -122,6 +122,10 @@ pub fn start_route_checked(
     host_kind: HostKind,
     host: &mut impl DispatchHost,
 ) -> (StartRoute, AgentCheck) {
+    // An agent starting its own task never launches another copy of itself.
+    if task.agent_assignee() == Some(actor) {
+        return (StartRoute::Plain, AgentCheck::NotChecked);
+    }
     match route_without_host(state, task, actor, host_kind) {
         KnownRoute::Decided(route, check) => (route, check),
         KnownRoute::AsksHost => ask_after_agent(task, host_kind, host),
@@ -178,7 +182,10 @@ pub(super) enum KnownRoute {
     AsksHost,
 }
 
-/// The part of [`start_route_checked`] that asks no host, so it can run under the store lock.
+/// What the task alone decides, without asking a host, so it can run under the store lock.
+///
+/// It does not look for an agent's own start, which [`start_route_checked`] settles first: a
+/// release is nobody's own start, whatever profile made the done.
 pub(super) fn route_without_host(
     state: &DomainState,
     task: &Task,
@@ -195,10 +202,6 @@ pub(super) fn route_without_host(
     let Some(assignee) = task.agent_assignee() else {
         return plain;
     };
-    // An agent starting its own task never launches another copy of itself.
-    if actor == assignee {
-        return plain;
-    }
     let Some(record) = task.dispatch.as_ref() else {
         let route = match launch_unavailable(state, task, host_kind) {
             Some(reason) => StartRoute::NoLaunch { reason },

@@ -37,7 +37,9 @@ pub(super) enum ArmResult {
 use uuid::Uuid;
 
 use crate::context::InvocationSnapshot;
-use crate::domain::{status_word, DomainError, DomainState, HumanStatus, TaskScope, UndoEntry};
+use crate::domain::{
+    status_word, DomainError, DomainState, HumanStatus, Task, TaskScope, UndoEntry,
+};
 use crate::ui::edit::{delete_last_word, flatten_line_breaks};
 use crate::ui::input::BoardIntent;
 use crate::ui::mouse::BoardPopup;
@@ -269,6 +271,10 @@ impl UndoNote {
                 }
             }
         }
+        // Undo never launches: a task it puts back to started may have no agent on it.
+        for agent in self.agents_of(domain, &self.subjects, Task::is_undispatched_start) {
+            message.push_str(&format!(" · not dispatched to @{agent}"));
+        }
         if !self.released.is_empty() {
             message.push_str(&format!(
                 " · {} back to ready",
@@ -277,21 +283,34 @@ impl UndoNote {
         }
         // Undo never stops an agent: a task the undo takes out of started (the board's `◉`
         // rule: started with a live dispatch) leaves its agent running.
-        let mut running: Vec<String> = self
-            .was_started
-            .iter()
-            .filter(|_| self.restores_status)
-            .filter_map(|id| domain.get(*id))
-            .filter(|task| task.status != HumanStatus::Started)
-            .filter(|task| task.dispatch.as_ref().is_some_and(|record| !record.cleaned))
-            .filter_map(|task| task.agent_assignee().map(str::to_string))
-            .collect();
-        running.sort();
-        running.dedup();
-        for assignee in running {
-            message.push_str(&format!(" · @{assignee} kept running"));
+        let left_running = |task: &Task| {
+            task.status != HumanStatus::Started
+                && task.dispatch.as_ref().is_some_and(|record| !record.cleaned)
+        };
+        for agent in self.agents_of(domain, &self.was_started, left_running) {
+            message.push_str(&format!(" · @{agent} kept running"));
         }
         message
+    }
+
+    /// The agents of those of `ids` that `applies` to, each once. None unless a status came back.
+    fn agents_of<'a>(
+        &self,
+        domain: &'a DomainState,
+        ids: &[Uuid],
+        applies: impl Fn(&Task) -> bool,
+    ) -> Vec<&'a str> {
+        if !self.restores_status {
+            return Vec::new();
+        }
+        let tasks = ids.iter().filter_map(|id| domain.get(*id));
+        let mut agents: Vec<&str> = tasks
+            .filter(|task| applies(task))
+            .filter_map(Task::agent_assignee)
+            .collect();
+        agents.sort_unstable();
+        agents.dedup();
+        agents
     }
 }
 

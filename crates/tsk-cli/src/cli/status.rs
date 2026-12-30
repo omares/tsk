@@ -1786,43 +1786,62 @@ mod start_tests {
     }
 
     #[test]
-    fn a_done_dispatches_an_assigned_task_it_released() {
-        let temp = Temp::new("released-dispatch");
-        let (first, second) = released_pair(&temp);
+    fn an_agents_own_start_of_a_task_never_dispatched_launches_nothing() {
+        let temp = Temp::new("own-undispatched");
+        let number = temp.task(true, false, HumanStatus::Ready);
         let mut host = Host::default();
-        let (result, released) = run_done_with_host(
-            TaskAddress::Number(first),
-            Some(temp.0.clone()),
-            HostKind::Herdr,
-            "you",
-            &mut host,
-        )
-        .expect("done");
-        assert_eq!(result.status, HumanStatus::Done);
-        assert_eq!(host.ran, 1, "the waiting task's agent launched");
-        assert!(matches!(
-            released.as_slice(),
-            [dispatch::Released { number, after, start: dispatch::ReleasedStart::Dispatched(_) }]
-                if *number == second && *after == first
-        ));
-        assert_eq!(temp.status(first), HumanStatus::Done);
-        assert_eq!(temp.status(second), HumanStatus::Started);
-        let state = temp.store().load().expect("load");
-        let task = state
-            .tasks()
-            .iter()
-            .find(|task| task.number == Some(second))
-            .expect("task");
-        assert!(task.dispatch.is_some());
-        let event = task.history.last().expect("event");
-        assert_eq!(
-            event.detail.as_ref().and_then(|detail| detail.after),
-            Some(first)
-        );
-        assert_eq!(
-            dispatch::released_message(&released).as_deref(),
-            Some(format!("T{second} dispatched to @builder · T{first} done").as_str())
-        );
+        let outcome = temp
+            .start(number, PLAIN, "builder", &mut host)
+            .expect("start");
+        assert!(matches!(outcome, StartOutcome::Status(_)));
+        assert_eq!(host.ran, 0);
+        assert_eq!(temp.status(number), HumanStatus::Started);
+    }
+
+    /// Also when the agent that makes the done has the profile of the released task.
+    #[test]
+    fn a_done_dispatches_an_assigned_task_it_released() {
+        for actor in ["you", "builder"] {
+            let temp = Temp::new("released-dispatch");
+            let (first, second) = released_pair(&temp);
+            let mut host = Host::default();
+            let (result, released) = run_done_with_host(
+                TaskAddress::Number(first),
+                Some(temp.0.clone()),
+                HostKind::Herdr,
+                actor,
+                &mut host,
+            )
+            .expect("done");
+            assert_eq!(result.status, HumanStatus::Done);
+            assert_eq!(
+                host.ran, 1,
+                "the waiting task's agent launched, done by {actor}"
+            );
+            assert!(matches!(
+                released.as_slice(),
+                [dispatch::Released { number, after, start: dispatch::ReleasedStart::Dispatched(_) }]
+                    if *number == second && *after == first
+            ));
+            assert_eq!(temp.status(first), HumanStatus::Done);
+            assert_eq!(temp.status(second), HumanStatus::Started);
+            let state = temp.store().load().expect("load");
+            let task = state
+                .tasks()
+                .iter()
+                .find(|task| task.number == Some(second))
+                .expect("task");
+            assert!(task.dispatch.is_some());
+            let event = task.history.last().expect("event");
+            assert_eq!(
+                event.detail.as_ref().and_then(|detail| detail.after),
+                Some(first)
+            );
+            assert_eq!(
+                dispatch::released_message(&released).as_deref(),
+                Some(format!("T{second} dispatched to @builder · T{first} done").as_str())
+            );
+        }
     }
 
     #[test]

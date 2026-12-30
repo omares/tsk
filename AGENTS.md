@@ -847,7 +847,8 @@ migration or design work they imply. What the behaviour *is* lives in the docs
 - Starting an assigned task that was never dispatched dispatches it. Every start goes
   through `dispatch::start_route`:
   - unassigned, a running agent, or the assignee's own start (`TSK_AGENT`) is a plain
-    status change;
+    status change. A release is nobody's own start, also when the agent that made the done has
+    the same profile (`route_without_host`);
   - an unassigned start by the owner says `no launch: no assignee` (`Task::is_unattended`). It is a
     hint and never refuses;
   - uncertainty (the host cannot answer, outside Herdr or Rex) never launches;
