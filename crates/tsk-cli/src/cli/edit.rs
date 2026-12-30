@@ -78,11 +78,7 @@ fn edited_task(state: &DomainState, id: Uuid) -> EditedTask {
             due: task.due.clone(),
             after: common::after_names(state, task),
             on: task.block.as_ref().map(|block| block.on.wire()),
-            unlaunched: task.status == HumanStatus::Started
-                && task.agent_assignee().is_some()
-                && task.dispatch.is_none()
-                && !task.archived
-                && task.scope != TaskScope::Global,
+            unlaunched: task.is_undispatched_start(),
         })
 }
 

@@ -78,7 +78,7 @@ Any `prompt_append` lines from `[dispatch]`, the project, and the profile stack 
 start undone · T12 back to ready · @claude kept running
 ```
 
-An undo never launches an agent. When it puts a task back to started that was never dispatched, the status row says `@claude was not launched`. Run `tsk dispatch T12` to launch it.
+An undo never launches an agent. When it puts a task back to started that was never dispatched, the status row says `not dispatched to @claude`. If no agent works on it, run `tsk dispatch T12`.
 
 ### Interrupted launches
 
@@ -136,6 +136,7 @@ Without that line the [`checkout`](/docs/storage/#checkout) setting decides. The
 On a branch in the project folder:
 
 - One task works at a time in a repository. Another launch refuses and names the task, until that one is done and its agent has ended, or it is cleaned up.
+- An agent that sets its own task to done still holds the folder. A task released by that goes back to ready: start it once the agent has ended.
 - A launch refuses while the folder has uncommitted or untracked files, or commits that are on no branch. Nothing is stashed.
 - `tsk diff` and a reviewer need the task's branch to be checked out.
 - Cleanup closes the agent's workspace, tab, or pane. The folder, its files, and every branch stay as they are, and the task's branch stays checked out.

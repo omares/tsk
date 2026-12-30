@@ -9007,13 +9007,13 @@ fn ctrl_u_on_an_archived_cursor_names_the_task_it_unarchives() {
     assert!(!domain.get(ids[0]).expect("task").archived);
 }
 
-/// An undo launches nothing, so a task it puts back to started says that its agent never ran.
+/// An undo launches nothing, so a task it puts back to started says that it was never dispatched.
 #[test]
-fn undoing_back_to_started_says_that_the_assigned_agent_was_not_launched() {
+fn undoing_back_to_started_says_that_the_task_was_never_dispatched() {
     let (mut domain, mut model, ids, _store, _guard) =
         numbered_board(&["one"], HumanStatus::Started);
     domain
-        .assign(ids[0], Some(tsk_tui::domain::Assignee::agent("claude")))
+        .assign(ids[0], Some("claude".into()))
         .expect("assign");
     model.sync_from_domain(&domain);
     select_task(&mut domain, &mut model, ids[0]);
@@ -9021,7 +9021,20 @@ fn undoing_back_to_started_says_that_the_assigned_agent_was_not_launched() {
     apply_intent(&mut domain, &mut model, open, None).expect("open");
     assert_eq!(
         undo_message(&mut domain, &mut model),
-        "status undone · T1 back to started · @claude was not launched"
+        "status undone · T1 back to started · not dispatched to @claude"
+    );
+
+    // A desk task has no repository to dispatch in.
+    domain
+        .edit(ids[0], "one", None, TaskScope::Global, None)
+        .expect("to the desk");
+    domain
+        .change_status(&ids, HumanStatus::Open, false)
+        .expect("open");
+    model.sync_from_domain(&domain);
+    assert_eq!(
+        undo_message(&mut domain, &mut model),
+        "status undone · T1 back to started"
     );
 }
 

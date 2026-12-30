@@ -529,6 +529,16 @@ impl Task {
             && self.dispatch.as_ref().is_none_or(|record| record.cleaned)
     }
 
+    /// Started and assigned to an agent that tsk never dispatched it to, though it could. The
+    /// agent may have started it by itself.
+    pub fn is_undispatched_start(&self) -> bool {
+        self.status == HumanStatus::Started
+            && self.agent_assignee().is_some()
+            && self.dispatch.is_none()
+            && !self.archived
+            && self.scope != TaskScope::Global
+    }
+
     fn set_assigned(&mut self, assignee: Option<Assignee>) {
         match assignee {
             Some(Assignee { name, kind }) => {

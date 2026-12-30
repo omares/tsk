@@ -182,10 +182,10 @@ pub(super) enum KnownRoute {
     AsksHost,
 }
 
-/// The part of [`start_route_checked`] that asks no host, so it can run under the store lock.
+/// What the task alone decides, without asking a host, so it can run under the store lock.
 ///
-/// A release routes through here alone: whoever finished the prerequisite is not starting the
-/// released task for itself, also when both tasks have the same agent profile.
+/// It does not look for an agent's own start, which [`start_route_checked`] settles first: a
+/// release is nobody's own start, whatever profile made the done.
 pub(super) fn route_without_host(
     state: &DomainState,
     task: &Task,
