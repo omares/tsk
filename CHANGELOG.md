@@ -49,7 +49,6 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `i` on a dispatched task, or `tsk diff T12`, opens its worktree in the diff tool you set as `[diff] command`, and can name the task's agent to it ([diff](https://gettsk.sh/docs/task-page/#review-the-diff)).
 - In Rex, `ctrl+g` on a dispatched task, or `tsk focus T12`, goes to the pane its agent runs in ([go to the agent](https://gettsk.sh/docs/task-page/#go-to-the-agent)).
 - `placement = "split"` in `config.toml` opens agents in a pane beside yours, in Rex and Herdr. `"minimized"` opens a minimized pane in Rex ([setting](https://gettsk.sh/docs/storage/#placement)).
-- In Rex, an agent's tab says what it works on, such as `t12-claude fix-login-timeout`. So does a pane beside yours or a minimized one ([names](https://gettsk.sh/docs/dispatch/#names)).
 - A list completes projects, threads, assignees, branches, and tasks as you type a token on the quick-add line ([name list](https://gettsk.sh/docs/capture/#name-list)).
 - `@claude`, `#auth`, `+atlas`, `=main`, and `>T202` are short forms of the quick-add tokens, for names the board knows.
 
@@ -65,6 +64,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `tsk update` on a Homebrew copy also names the command that updates the agent skills.
 - An open task page shows changes made elsewhere as they land, in every field you have not changed.
 - `tsk list` and the board's pickers are faster when projects are archived or titled.
+- Clearer names for agent tabs and panes in Rex: the task's title is now part of the name, such as `t12-claude fix-login-timeout` instead of `t12-claude` ([names](https://gettsk.sh/docs/dispatch/#names)).
 
 ### Fixed
 
