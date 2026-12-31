@@ -233,6 +233,8 @@ Press `i` on the board or the task page, or run **review diff** from the palette
 - With tasks marked, `i` opens the diff of the task under the cursor.
 - Opening a diff never changes the task. Approve and send back stay on their own keys.
 
+The task's running agent gets a [message](/docs/storage/#diff-tool) that you are reviewing, and in which tool. When it cannot be sent, such as while the agent waits on a prompt, the status row says `could not tell its agent`.
+
 Some diff tools send comments to an agent. With [`{agent_pane}`](/docs/storage/#diff-tool), tsk tells the tool which pane the task's agent is in. Those comments go straight to the agent: they are not feedback on the review round.
 
 When nothing opens, the status row says why, such as `T12 has no dispatch, so no worktree to diff`.

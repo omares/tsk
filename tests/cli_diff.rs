@@ -138,6 +138,49 @@ fn it_runs_the_tool_in_the_worktree_and_changes_nothing() {
     assert_eq!(world.store(), before);
 }
 
+/// The message says that the user is reviewing, so a diff that an agent opens sends none.
+#[test]
+fn the_agent_is_told_of_the_users_diff_and_not_of_an_agents() {
+    let world = World::new();
+    let herdr = world.0.join("herdr");
+    let sent = world.0.join("sent");
+    fs::write(
+        &herdr,
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             'pane list') echo '{{\"result\":{{\"panes\":[{{\"pane_id\":\"w1:p1\",\"label\":\"t1-claude\"}}]}}}}';;\n\
+             'agent get') echo '{{\"result\":{{\"agent\":{{\"name\":\"t1-claude\"}}}}}}';;\n\
+             'agent prompt') echo \"$3 $4\" >> '{}';;\nesac\n",
+            sent.display()
+        ),
+    )
+    .expect("herdr");
+    fs::set_permissions(&herdr, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut state = TaskStore::new(world.0.join("state")).load().expect("load");
+    let id = state.tasks().iter().find(|task| task.number == Some(1));
+    let id = id.expect("T1").id;
+    state
+        .assign(id, Some(tsk_tui::domain::Assignee::agent("claude")))
+        .expect("assign");
+    TaskStore::new(world.0.join("state"))
+        .reload_merge_save(&mut state)
+        .expect("save");
+    world.configure(&["sh", "-c", "sleep 1"]);
+    let before = world.store();
+    let hosted = ("HERDR_ENV", "1");
+    let by_agent = world.run(&["diff", "T1"], &[hosted, ("TSK_AGENT", "pi")]);
+    assert_eq!(by_agent.status.code(), Some(0), "{by_agent:?}");
+    assert!(!sent.exists());
+    let by_user = world.run(&["diff", "T1"], &[hosted]);
+    assert_eq!(by_user.status.code(), Some(0), "{by_user:?}");
+    assert_eq!(
+        fs::read_to_string(&sent).expect("sent"),
+        "w1:p1 [tsk T1 diff opened] The user is reviewing in `sh`. \
+         Use its skill or --help to watch for their notes.\n"
+    );
+    assert_eq!(world.store(), before);
+}
+
 #[test]
 fn each_refusal_has_its_code() {
     let world = World::new();

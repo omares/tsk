@@ -227,6 +227,7 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 #              {agent_pane}   the pane of the agent that did the work. With no
 #                             agent running, tsk leaves that argument out,
 #                             and an option right before it
+# A running agent is told that the diff opened, and in which tool.
 # [diff]
 # command = ["git", "diff", "{base_commit}"]
 
@@ -1407,6 +1408,38 @@ impl DiffSettings {
         self.command.iter().any(|part| part.contains(AGENT_PANE))
     }
 
+    /// What the tool is called: its program without the directory, past a wrapper such as `env`.
+    pub fn tool_name(&self) -> &str {
+        const WRAPPERS: [&str; 5] = ["env", "nice", "nohup", "npx", "bunx"];
+        const OPTIONS_WITH_VALUE: [&str; 8] = [
+            "-u",
+            "--unset",
+            "-C",
+            "--chdir",
+            "-n",
+            "--adjustment",
+            "-p",
+            "--package",
+        ];
+        let mut parts = self.command.iter().map(String::as_str);
+        let first = parts.next().map(program_name).unwrap_or_default();
+        let mut name = first;
+        while WRAPPERS.contains(&name) {
+            let wrapped = loop {
+                match parts.next() {
+                    Some(option) if OPTIONS_WITH_VALUE.contains(&option) => drop(parts.next()),
+                    Some(part) if part.starts_with('-') || part.contains('=') => {}
+                    part => break part,
+                }
+            };
+            match wrapped {
+                Some(program) => name = program_name(program),
+                None => return first,
+            }
+        }
+        name
+    }
+
     /// The argv for one task. Without an `agent_pane`, an argument that names it is left out,
     /// and so is the option right before it when the placeholder is an argument of its own.
     pub fn render(
@@ -1436,6 +1469,15 @@ impl DiffSettings {
         }
         argv
     }
+}
+
+/// `hunk` for `/opt/bin/hunk` and `C:\tools\hunk.exe`.
+fn program_name(program: &str) -> &str {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(name)
 }
 
 /// The board's starting group, sort, and message lines: `[board]` in `config.toml`. A fresh
@@ -2426,6 +2468,25 @@ command = ["pi"]
         assert_eq!(render(&["x", "a", "{agent_pane}"], None), ["x", "a"]);
         for plain in ["--", "-"] {
             assert_eq!(render(&["x", plain, "{agent_pane}"], None), ["x", plain]);
+        }
+    }
+
+    #[test]
+    fn a_diff_tool_is_named_past_its_wrapper_and_directory() {
+        for (command, name) in [
+            (&["hunk", "diff"][..], "hunk"),
+            (&["/opt/bin/hunk"], "hunk"),
+            (&[r"C:\tools\hunk.exe"], "hunk"),
+            (
+                &["env", "A=1", "-u", "PAGER", "-i", "/bin/hunk", "diff"],
+                "hunk",
+            ),
+            (&["/usr/bin/env", "nice", "-n", "5", "hunk"], "hunk"),
+            (&["npx", "--yes", "hunk"], "hunk"),
+            (&["env", "A=1"], "env"),
+        ] {
+            let command = command.iter().map(|part| part.to_string()).collect();
+            assert_eq!(DiffSettings { command }.tool_name(), name);
         }
     }
 

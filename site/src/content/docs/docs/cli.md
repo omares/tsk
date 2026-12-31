@@ -986,6 +986,7 @@ tsk diff <task> [--state-dir <dir>]
 - It works in any terminal, and in any status of the task. Nothing on the task changes.
 - A tool that ends with an error refuses with `diff-failed`, exit 1. Quitting a pager early is no error.
 - When the command names `{agent_pane}` and the task's agent is not found, a warning on stderr says so and the tool still runs.
+- The task's running agent gets a [message](/docs/storage/#diff-tool) that you are reviewing, unless an agent runs the command. When it cannot be sent, a warning says so after the tool ends.
 
 **Refusals:** codes and exits in the [exit contract](#exit-contract).
 

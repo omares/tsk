@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use super::super::{
-    open_diff_with_host, prepare_diff, rex, CreatedWorktree, DiffError, DiffRequest, DispatchHost,
-    FoundAgent, HerdrHere, HostKind, HostPlatform, PaneAgent, PaneAnchor, RootPaneError,
-    SystemDispatchHost,
+    open_diff_with_host, prepare_diff, rex, run_diff_here, CreatedWorktree, DiffError, DiffRequest,
+    DispatchHost, FoundAgent, HerdrHere, HostKind, HostPlatform, PaneAgent, PaneAnchor,
+    PromptError, RootPaneError, SystemDispatchHost,
 };
 use super::rex_stub;
 use crate::agents::{ConfigDocument, DiffSettings};
@@ -65,6 +65,10 @@ struct DiffHost {
     closed: Vec<String>,
     fail_open: bool,
     fail_run: bool,
+    prompts: Vec<(String, String)>,
+    prompt_error: Option<PromptError>,
+    /// Written with each prompt, for a tool that waits for it.
+    told: Option<PathBuf>,
 }
 
 impl DispatchHost for DiffHost {
@@ -93,6 +97,20 @@ impl DispatchHost for DiffHost {
         self.found
             .clone()
             .ok_or_else(|| RootPaneError::WorkspaceGone("closed".into()))
+    }
+    fn pane_agent(&mut self, _: &str) -> Result<PaneAgent, String> {
+        let found = self.found.as_ref().ok_or("closed")?;
+        Ok(found.agent.clone())
+    }
+    fn prompt_agent(&mut self, pane: &str, text: &str) -> Result<(), PromptError> {
+        if let Some(error) = self.prompt_error.clone() {
+            return Err(error);
+        }
+        self.prompts.push((pane.into(), text.into()));
+        if let Some(told) = &self.told {
+            fs::write(told, "").expect("told");
+        }
+        Ok(())
     }
     fn pane_anchor(&mut self, _: &str) -> Result<PaneAnchor, String> {
         Ok(self.anchor.clone())
@@ -346,15 +364,88 @@ fn the_dispatched_agent_is_named_and_never_another_one() {
     }
 }
 
+const TOLD: &str = "[tsk T1 diff opened] The user is reviewing in `sh`. Use its skill or --help to watch for their notes.";
+
 #[test]
-fn a_command_that_names_no_agent_asks_the_host_for_none() {
+fn the_running_agent_is_told_once_the_tool_is_open() {
     let temp = TempDir::new();
+    for (rex, pane) in [(false, "w1:p2"), (true, "session:s/block:b")] {
+        let (kind, on) = match rex {
+            true => (HostKind::Rex, AgentHost::Rex),
+            false => (HostKind::Herdr, AgentHost::Herdr),
+        };
+        let task = task(Some(record(&temp.worktree(), on)));
+        let tool = settings(&["env", "A=1", "sh"]);
+        let request = DiffRequest::new(&task, tool, kind).expect("request");
+        let host = |name: &str| DiffHost {
+            rex,
+            found: Some(running(pane, Some(name), None)),
+            ..DiffHost::default()
+        };
+        let mut told = host("t1-builder");
+        let opened = open_diff_with_host(&request, &mut told).expect("opened");
+        assert!(!opened.agent_gone && !opened.agent_untold);
+        assert_eq!(told.prompts, [(pane.to_string(), TOLD.to_string())]);
+
+        let mut waiting = DiffHost {
+            prompt_error: Some(PromptError::AgentBlocked),
+            ..host("t1-builder")
+        };
+        let opened = open_diff_with_host(&request, &mut waiting).expect("opened");
+        assert!(opened.agent_untold && waiting.opened.len() == 1);
+
+        // Nobody to tell is no failure when the command names no agent.
+        for mut nobody in [
+            DiffHost {
+                found: None,
+                ..host("")
+            },
+            host("t9-builder"),
+        ] {
+            let opened = open_diff_with_host(&request, &mut nobody).expect("opened");
+            assert!(!opened.agent_gone && !opened.agent_untold);
+            assert!(nobody.prompts.is_empty() && nobody.opened.len() == 1);
+        }
+
+        let mut refused = DiffHost {
+            fail_open: true,
+            ..host("t1-builder")
+        };
+        open_diff_with_host(&request, &mut refused).expect_err("refused");
+        let mut lost = DiffHost {
+            rex: false,
+            fail_run: true,
+            ..host("t1-builder")
+        };
+        open_diff_with_host(&request, &mut lost).expect_err("refused");
+        assert!(refused.prompts.is_empty() && lost.prompts.is_empty());
+    }
+}
+
+#[test]
+fn a_tool_in_this_terminal_is_told_of_while_it_runs() {
+    let temp = TempDir::new();
+    let told = temp.0.join("told");
+    let waits =
+        "n=0; while [ ! -e \"$1\" ]; do n=$((n+1)); [ $n -lt 200 ] || exit 1; sleep 0.05; done";
+    let command = ["sh", "-c", waits, "sh", told.to_str().expect("path")];
     let task = task(Some(record(&temp.worktree(), AgentHost::Herdr)));
-    let request = DiffRequest::new(&task, settings(&["sh"]), HostKind::Herdr).expect("request");
-    let mut host = DiffHost::default();
-    let opened = open_diff_with_host(&request, &mut host).expect("opened");
-    assert!(!opened.agent_gone);
-    assert!(host.asked.is_empty());
+    let request = DiffRequest::new(&task, settings(&command), HostKind::Herdr).expect("request");
+    let mut host = DiffHost {
+        found: Some(running("w1:p2", Some("t1-builder"), None)),
+        told: Some(told),
+        ..DiffHost::default()
+    };
+    let mut prepared = prepare_diff(&request, &mut host).expect("prepared");
+    assert!(host.prompts.is_empty());
+    let opened = run_diff_here(&request, &prepared, &mut host).expect("ran");
+    assert!(!opened.agent_untold);
+    assert_eq!(host.prompts, [("w1:p2".to_string(), TOLD.to_string())]);
+
+    host.prompts.clear();
+    prepared.argv[0] = temp.0.join("gone").to_string_lossy().into_owned();
+    run_diff_here(&request, &prepared, &mut host).expect_err("refused");
+    assert!(host.prompts.is_empty());
 }
 
 #[test]

@@ -87,6 +87,36 @@ fn a_diff_without_its_agent_warns_in_one_row() {
 }
 
 #[test]
+fn an_agent_that_could_not_be_told_of_the_diff_is_named_in_one_row() {
+    let temp = Temp::new("diff-untold", &[]);
+    configure(&temp, CONFIGURED);
+    let (mut domain, mut model, ids) = board(&temp, &["look at me"]);
+    dispatched(&temp, &mut domain, &mut model, ids[0]);
+    domain
+        .assign(ids[0], Some(crate::domain::Assignee::agent("claude")))
+        .expect("assign");
+    temp.store.reload_merge_save(&mut domain).expect("save");
+    model.sync_from_domain(&domain);
+    select(&mut domain, &mut model, ids[0]);
+    let mut host = fake_host(&temp);
+    host.agent = Some(true);
+    host.names.insert("w1:p1".into(), "t1-claude".into());
+    let mut open = |host: &mut FakeHost| {
+        handle(&temp, &mut domain, &mut model, BoardIntent::OpenDiff, host);
+        model.message().expect("message").to_string()
+    };
+    assert_eq!(open(&mut host), "opened T1's diff");
+    assert_eq!(host.prompts.len(), 1);
+    assert!(host.prompts[0].1.starts_with("[tsk T1 diff opened] "));
+    host.prompt_error = Some(crate::dispatch::PromptError::AgentBlocked);
+    assert_eq!(
+        open(&mut host),
+        "opened T1's diff · could not tell its agent"
+    );
+    assert_eq!(host.diffs.len(), 2);
+}
+
+#[test]
 fn a_diff_that_cannot_open_says_why_on_the_status_row() {
     let temp = Temp::new("diff-refused", &[]);
     let (mut domain, mut model, ids) = board(&temp, &["look at me"]);

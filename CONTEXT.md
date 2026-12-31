@@ -278,7 +278,7 @@ this file names things.
   confirm is merged, by Git ancestry or, through `gh`, a pull request merged at exactly the
   branch tip.
 - **diff tool**: the program `[diff] command` names in `config.toml`. `i` or `tsk diff` runs it in a
-  dispatch's worktree. tsk draws no diff itself.
+  dispatch's worktree and tells the task's running agent. tsk draws no diff itself.
 - **merge (a task's PR)**: `m` on the cleanup card, or `--merge` on `tsk status T12 done`
   and `tsk clean T12`. Merges the task's open pull request through `gh` with the merge
   method, then completes and cleans up. tsk finds the pull request by branch name, stores
