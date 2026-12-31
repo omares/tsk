@@ -8,7 +8,7 @@ A terminal task board for you and your agents: one shared queue, a TUI for you, 
 
 ## In this fork
 
-This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these features on top. Those with a link are proposed upstream.
+This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these features on top. Those with a link are proposed upstream. The goal is to bring them all upstream.
 
 ### Add tasks
 
@@ -16,18 +16,23 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
 
 ### Launch agents
 
-- **Worktree or branch:** an agent works in a worktree, or on a branch in your project folder with `!branch` in the task's notes. `checkout = "branch"` makes that the default, for all projects, one project, or one agent profile, and `!worktree` then asks for a worktree.
-- **Tab or pane:** `placement` in `config.toml` opens an agent in a pane beside yours in Rex or Herdr, or in a minimized pane in Rex.
-- **Clearer names in Rex:** an agent's tab or pane is named after its task, such as `t12-claude fix-login-timeout`.
+- **Worktree or branch:** tsk normally gives each agent a Git worktree of its own. This change lets you choose a new branch in your project folder instead, where one task runs at a time.
+  - **For one task:** write `!branch` or `!worktree` in its notes or on the quick-add line.
+  - **As the default:** set `checkout = "branch"` or `"worktree"` in `config.toml`, for everything, one project, or one agent profile. The profile wins over the project, and a task's own choice wins over both.
+- **Tab or pane:** tsk normally opens each new agent in its own Rex tab or Herdr workspace. This change lets you choose with `placement` in `config.toml`, for everything, one project, or one agent profile:
+  - **`"tab"`:** a tab or workspace of its own, the default.
+  - **`"split"`:** a pane beside yours.
+  - **`"minimized"`:** a minimized pane, in Rex only.
+- **Clearer names in Rex:** the tab or pane name contains a short description of the task, such as `t12-claude fix-login-timeout`.
 - **Started without an agent:** starting an unassigned task says that no agent was launched, and its row reads `no assignee`. Assigning an agent to a started task offers to launch it.
 - **Released tasks:** when an agent finishes a task, the task it releases gets its own agent, also when both have the same profile.
 
 ### Review and finish
 
-- **Go to the agent:** in Rex, `ctrl+g` or `tsk focus T12` goes to the pane a task's agent runs in.
-- **Review diff:** `i` or `tsk diff T12` opens a task's changes in your own diff tool ([#391](https://github.com/smarzban/tsk/pull/391)).
-- **Tell the agent about a review:** when the diff opens, the task's agent gets a message that you are reviewing, and in which tool.
-- **Pull request setting:** agents are asked for a pull request only when the repository has a remote, or never with `pull_request = "off"` ([#393](https://github.com/smarzban/tsk/pull/393)).
+- **Go to the agent:** go to the tab or pane of the agent that works on the task, with `ctrl+g` or `tsk focus T12`. In Rex only.
+- **Review diff:** check a task's changes right from tsk in your favorite diff tool, with `i` or `tsk diff T12`. Set the tool as `[diff] command` in `config.toml` ([#391](https://github.com/smarzban/tsk/pull/391)).
+  - **Tell the agent:** when the diff opens, the task's agent gets a message that you are reviewing, and in which tool.
+- **Pull request setting:** control whether agents are asked to open a pull request. Turn it off completely with `pull_request = "off"` in `config.toml`. Without a Git remote, agents are asked for commits only ([#393](https://github.com/smarzban/tsk/pull/393)).
 - **Merge without a pull request:** `m` on the cleanup card, or `--merge`, merges a task into your local base, marks it done, and cleans up.
 
 ### Install this fork
