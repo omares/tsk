@@ -25,7 +25,7 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
   - **`"minimized"`:** a minimized pane, in Rex only.
 - **Clearer names in Rex:** the tab or pane name contains a short description of the task, such as `t12-claude fix-login-timeout`.
 - **Started without an agent:** starting an unassigned task says that no agent was launched, and its row reads `no assignee`. Assigning an agent to a started task offers to launch it.
-- **Released tasks:** when an agent finishes a task, the task it releases gets its own agent, also when both have the same profile.
+- **Waiting tasks start reliably:** when a task waits for another one (`--after T12`), its agent launches once that one is done. This now also works when an agent finishes the first task and both use the same agent profile.
 
 ### Review and finish
 
