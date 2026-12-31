@@ -68,6 +68,9 @@ pub struct CleanupPlanRow {
     pub project: PathBuf,
     pub record: Dispatch,
     pub refs: CleanupRefs,
+    /// The commit of the branch that tsk just merged on this machine, which confirms the merge
+    /// also when a squash or a rebase leaves no ancestry.
+    pub merged_tip: Option<String>,
 }
 
 /// Capture the task's live dispatch for cleanup, refusing what cleanup never touches.
@@ -100,6 +103,7 @@ pub fn cleanup_plan(
         project,
         record,
         refs,
+        merged_tip: None,
     })
 }
 
@@ -195,10 +199,9 @@ pub(in crate::dispatch) fn clean_here(
     host_kind: HostKind,
     host: &mut impl DispatchHost,
 ) -> Result<CleanupResult, CleanupError> {
-    let refs = plan.refs;
     let preview = inspect_here(plan, host_kind, host)?;
     if preview.inspection.in_place {
-        return clean_in_place(preview, host_kind, host);
+        return clean_in_place(plan, preview, host_kind, host);
     }
     if preview.inspection.dirty {
         return Err(CleanupError::DirtyWorktree);
@@ -237,23 +240,15 @@ pub(in crate::dispatch) fn clean_here(
         } else {
             remove_marked_worktree(host, &preview)?;
         }
-        let deletion = if preview.record.base_ref.is_none() {
-            BranchDeletion::Kept(BranchRetentionReason::NoRecordedBase)
-        } else if refs == CleanupRefs::Unconfirmed {
-            BranchDeletion::Kept(BranchRetentionReason::MergeCheckUnfinished)
-        } else if refs == CleanupRefs::Offline || preview.inspection.unreachable_remote.is_some() {
-            BranchDeletion::Kept(BranchRetentionReason::RemoteUnreachable)
-        } else if !preview.inspection.base_available {
-            BranchDeletion::Kept(BranchRetentionReason::BaseUnavailable)
-        } else if preview.inspection.branch_merged {
-            let base = preview.record.base_ref.as_deref().expect("recorded base");
-            host.delete_merged_branch(&preview.project, &preview.record.branch, base)
-                .map_err(CleanupError::Host)?
-        } else {
-            let (deletion, into) = pr::pr_merged_deletion(host, &preview.project, &preview.record)
-                .map_err(CleanupError::Host)?;
-            merged_into = into;
-            deletion
+        let deletion = match preview.inspection.here.gone {
+            true => None,
+            false => Some(match merge_proof(plan, &preview, host) {
+                Ok(proof) => delete_merged(&preview, &proof, host)?,
+                Err((reason, into)) => {
+                    merged_into = into;
+                    BranchDeletion::Kept(reason)
+                }
+            }),
         };
         let workspace = if workspace_removed {
             let outcome = closed.outcome();
@@ -274,7 +269,8 @@ pub(in crate::dispatch) fn clean_here(
         };
         (
             WorktreeCleanup::Missing,
-            BranchDeletion::Kept(BranchRetentionReason::MissingWorktree),
+            (!preview.inspection.here.gone)
+                .then_some(BranchDeletion::Kept(BranchRetentionReason::MissingWorktree)),
             workspace,
         )
     };
@@ -285,19 +281,8 @@ pub(in crate::dispatch) fn clean_here(
         host.remove_launcher(&rex::pending_id(Path::new(&preview.record.worktree)));
     }
     host.mark_removal(&preview.record.session, false);
-    let (branch, branch_reason) = match deletion {
-        BranchDeletion::Removed => (BranchCleanup::Removed, None),
-        BranchDeletion::Kept(reason) => (BranchCleanup::Kept, Some(reason)),
-    };
-    let remote = match branch_reason {
-        Some(BranchRetentionReason::RemoteUnreachable) => preview
-            .inspection
-            .unreachable_remote
-            .clone()
-            .or_else(|| preview.record.base_remote.clone()),
-        Some(BranchRetentionReason::PrMergedIntoOtherBase) => merged_into,
-        _ => None,
-    };
+    let (branch, branch_reason) = branch_outcome(deletion);
+    let remote = named_remote(&preview, branch_reason, merged_into);
     Ok(CleanupResult {
         warning: preview.inspection.warning,
         workspace_warning: left_open,
@@ -315,9 +300,93 @@ pub(in crate::dispatch) fn clean_here(
     })
 }
 
-/// Clean a dispatch that worked in the project's own folder: close its workspace, and touch
-/// neither the folder nor any branch.
+/// What confirms that a branch is merged, so that it may be deleted.
+enum MergeProof {
+    /// It is an ancestor of this ref.
+    Into(String),
+    /// It was merged at this very commit.
+    At(String),
+}
+
+/// Whether the branch is known to be merged, or why it stays. The second value of a refusal is the
+/// branch that its pull request was merged into instead.
+fn merge_proof(
+    plan: &CleanupPlanRow,
+    preview: &CleanupPreview,
+    host: &mut impl DispatchHost,
+) -> Result<MergeProof, (BranchRetentionReason, Option<String>)> {
+    let inspection = &preview.inspection;
+    if let Some(tip) = &plan.merged_tip {
+        return Ok(MergeProof::At(tip.clone()));
+    }
+    let Some(base) = &preview.record.base_ref else {
+        return Err((BranchRetentionReason::NoRecordedBase, None));
+    };
+    if plan.refs == CleanupRefs::Unconfirmed {
+        return Err((BranchRetentionReason::MergeCheckUnfinished, None));
+    }
+    if plan.refs == CleanupRefs::Offline || inspection.unreachable_remote.is_some() {
+        return Err((BranchRetentionReason::RemoteUnreachable, None));
+    }
+    if !inspection.base_available {
+        return Err((BranchRetentionReason::BaseUnavailable, None));
+    }
+    if inspection.branch_merged {
+        return Ok(MergeProof::Into(base.clone()));
+    }
+    // Merged here and not pushed yet, when the recorded base is a remote's.
+    if let Some(base) = inspection.here.base.as_ref().filter(|base| base.has_branch) {
+        return Ok(MergeProof::Into(format!("refs/heads/{}", base.name)));
+    }
+    pr::pr_merged_tip(host, &preview.project, &preview.record).map(MergeProof::At)
+}
+
+fn delete_merged(
+    preview: &CleanupPreview,
+    proof: &MergeProof,
+    host: &mut impl DispatchHost,
+) -> Result<BranchDeletion, CleanupError> {
+    let (project, branch) = (&preview.project, &preview.record.branch);
+    match proof {
+        MergeProof::Into(base) => host.delete_merged_branch(project, branch, base),
+        MergeProof::At(tip) => host.delete_branch_at_tip(project, branch, tip),
+    }
+    .map_err(CleanupError::Host)
+}
+
+/// `None` is a branch that was deleted before.
+fn branch_outcome(
+    deletion: Option<BranchDeletion>,
+) -> (BranchCleanup, Option<BranchRetentionReason>) {
+    match deletion {
+        None => (BranchCleanup::Gone, None),
+        Some(BranchDeletion::Removed) => (BranchCleanup::Removed, None),
+        Some(BranchDeletion::Kept(reason)) => (BranchCleanup::Kept, Some(reason)),
+    }
+}
+
+/// The remote or branch that the message of `reason` names.
+fn named_remote(
+    preview: &CleanupPreview,
+    reason: Option<BranchRetentionReason>,
+    merged_into: Option<String>,
+) -> Option<String> {
+    match reason {
+        Some(BranchRetentionReason::RemoteUnreachable) => preview
+            .inspection
+            .unreachable_remote
+            .clone()
+            .or_else(|| preview.record.base_remote.clone()),
+        Some(BranchRetentionReason::PrMergedIntoOtherBase) => merged_into,
+        _ => None,
+    }
+}
+
+/// Clean a dispatch that worked in the project's own folder: close its workspace, and when the
+/// branch is merged, switch the folder back to the base and delete the branch. With uncommitted
+/// changes the folder stays as it is.
 fn clean_in_place(
+    plan: &CleanupPlanRow,
     preview: CleanupPreview,
     host_kind: HostKind,
     host: &mut impl DispatchHost,
@@ -330,12 +399,35 @@ fn clean_in_place(
     } else {
         (untouched_workspace(host_kind, &preview.inspection), None)
     };
+    let mut merged_into = None;
+    let mut not_switched = None;
+    let deletion = if preview.inspection.here.gone {
+        None
+    } else if preview.inspection.dirty {
+        Some(BranchDeletion::Kept(BranchRetentionReason::InPlace))
+    } else {
+        Some(match merge_proof(plan, &preview, host) {
+            Ok(proof) => match host.leave_for_base(&preview.project, &preview.record) {
+                Ok(()) => delete_merged(&preview, &proof, host)?,
+                Err(reason) => {
+                    not_switched = Some(reason);
+                    BranchDeletion::Kept(BranchRetentionReason::InPlace)
+                }
+            },
+            Err((reason, into)) => {
+                merged_into = into;
+                BranchDeletion::Kept(reason)
+            }
+        })
+    };
     host.remove_launcher(&launcher_key(&preview.record));
+    let (branch, branch_reason) = branch_outcome(deletion);
+    let remote = named_remote(&preview, branch_reason, merged_into);
     Ok(CleanupResult {
-        warning: None,
+        warning: join_warnings(preview.inspection.warning, not_switched),
         workspace_warning: left_open,
-        branch_reason: Some(BranchRetentionReason::InPlace),
-        remote: None,
+        branch_reason,
+        remote,
         number: preview.number,
         title: preview.title,
         worktree_path: preview.record.worktree,
@@ -343,7 +435,7 @@ fn clean_in_place(
         base: preview.record.base,
         workspace_id: preview.record.session,
         worktree: WorktreeCleanup::InPlace,
-        branch: BranchCleanup::Kept,
+        branch,
         workspace,
     })
 }

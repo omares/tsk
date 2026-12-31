@@ -471,24 +471,27 @@ pub fn closed_parts(
     closed.into_iter().chain(why.clone()).collect()
 }
 
-/// One pull request a cleanup card's `m` merged.
+/// What a cleanup card's `m` merged for one task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPr {
     /// `T12`.
     pub identifier: String,
-    /// `PR #7 (squash)`.
-    pub pr: String,
+    /// `PR #7 (squash)`, or `into main (squash)` on this machine.
+    pub what: String,
     /// Whether the PR's branch was still on the remote after the merge; `None`: unknown.
     pub remote_left: Option<bool>,
+    /// A merge on this machine: how far the base is ahead of its remote now.
+    pub ahead: Option<String>,
 }
 
 impl MergedPr {
-    /// What became of the remote branch, when known. tsk never deletes it.
-    pub fn remote_note(&self) -> Option<&'static str> {
+    /// What became of the remote branch, when known, which tsk never deletes. For a merge on
+    /// this machine, what is not pushed yet.
+    pub fn remote_note(&self) -> Option<String> {
         match self.remote_left {
-            Some(true) => Some("remote branch kept"),
-            Some(false) => Some("remote branch deleted by GitHub"),
-            None => None,
+            Some(true) => Some("remote branch kept".into()),
+            Some(false) => Some("remote branch deleted by GitHub".into()),
+            None => self.ahead.clone(),
         }
     }
 }
@@ -566,7 +569,7 @@ impl CleanupRun {
         let merged = self.merged_for(&identifier);
         let mut parts = Vec::new();
         if let Some(merged) = merged {
-            parts.push(format!("merged {}", merged.pr));
+            parts.push(format!("merged {}", merged.what));
         }
         match &row.state {
             CleanupRowState::Cleaned {
@@ -605,7 +608,7 @@ impl CleanupRun {
             }
         }
         if let Some(note) = merged.and_then(MergedPr::remote_note) {
-            parts.push(note.into());
+            parts.push(note);
         }
         Some(parts.join(" · "))
     }

@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use tsk_tui::cli::parser::TaskAddress;
 use tsk_tui::cli::run_with;
 use tsk_tui::cli::{clean, dispatch};
-use tsk_tui::dispatch::{CleanupInspection, CreatedWorktree, DispatchHost, WorktreeCleanup};
+use tsk_tui::dispatch::{
+    CleanupInspection, CreatedWorktree, DispatchHost, TaskMerge, WorktreeCleanup,
+};
 use tsk_tui::domain::{DomainState, HumanStatus, ProvenanceOrigin, TaskScope};
 use tsk_tui::store::TaskStore;
 
@@ -440,6 +442,7 @@ fn clean_cli_help_and_success_report_each_removed_resource() {
     let mut host = FakeHost {
         inspection: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             warning: None,
             base_available: true,
@@ -456,6 +459,7 @@ fn clean_cli_help_and_success_report_each_removed_resource() {
     let result = clean::run_with_host(
         TaskAddress::Number(1),
         Some(dir.clone()),
+        None,
         HostKind::Herdr,
         &mut host,
     )
@@ -2902,8 +2906,11 @@ fn merge_runs_gh_pr_merge_with_the_configured_method_and_refuses_without_changin
         &mut system_host().with_gh(&gh),
     )
     .expect("merged");
-    assert_eq!(merged.outcome.pr.number, 7);
-    assert_eq!(merged.outcome.method.name(), "squash");
+    let TaskMerge::PullRequest(outcome) = &merged.outcome else {
+        panic!("{merged:?}");
+    };
+    assert_eq!(outcome.pr.number, 7);
+    assert_eq!(outcome.method.name(), "squash");
 
     // An invalid method refuses before gh is asked anything.
     fs::write(state_dir.join("config.toml"), "[merge]\nmethod = \"ff\"\n").unwrap();
@@ -3038,6 +3045,59 @@ fn status_done_merge_prints_the_merge_the_status_and_the_cleanup() {
     assert_eq!(lines[1], "status T1 done cleanup");
     assert!(lines[2].starts_with("cleaned T1:"), "{lines:?}");
     assert_eq!(task_on_disk(&state_dir).status, HumanStatus::Done);
+}
+
+/// Without a pull request `--merge` merges into the local base, and needs neither gh nor a push.
+#[cfg(unix)]
+#[test]
+fn merge_without_a_pull_request_merges_on_this_machine() {
+    let repo = CleanupRepo::new();
+    let (state_dir, _) = merge_repo(&repo);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
+        repo.git(&["config", key, value]);
+    }
+    repo.git(&["config", "commit.gpgsign", "false"]);
+    repo.git(&["switch", "-q", "base"]);
+    let pushed = repo.git(&["ls-remote", "origin"]);
+    let merge = |json| {
+        tsk_tui::cli::merge_done_clean_with_host(
+            TaskAddress::Number(1),
+            state_dir.clone(),
+            "status",
+            json,
+            "you",
+            HostKind::Standalone,
+            &mut system_host().with_gh(Path::new("/nonexistent/gh")),
+        )
+    };
+
+    // What stops the merge leaves the task as it is.
+    fs::write(repo.project.join("mine.txt"), "mine").unwrap();
+    let refused = merge(false);
+    assert_eq!(refused.code, 1, "{}", refused.stdout);
+    assert!(
+        refused.stderr.contains("merge-failed"),
+        "{}",
+        refused.stderr
+    );
+    assert_ne!(task_on_disk(&state_dir).status, HumanStatus::Done);
+    fs::remove_file(repo.project.join("mine.txt")).unwrap();
+
+    let output = merge(true);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let value: serde_json::Value = serde_json::from_str(&output.stdout).expect("one JSON object");
+    assert_eq!(
+        value["merge"],
+        serde_json::json!({
+            "pr": null, "url": null, "method": "squash", "remote_branch": null,
+            "into": "base", "ahead": 1, "upstream": "origin/base",
+        })
+    );
+    assert_eq!(value["branch"]["outcome"], "removed", "a squash too");
+    assert!(repo.project.join("feature.txt").exists());
+    assert!(!repo.worktree.exists());
+    assert_eq!(task_on_disk(&state_dir).status, HumanStatus::Done);
+    assert_eq!(repo.git(&["ls-remote", "origin"]), pushed);
 }
 
 #[cfg(unix)]
@@ -3934,8 +3994,12 @@ fn dispatch_and_merge_from_another_repositorys_hook_act_on_the_project() {
     assert!(!repo.git(&["branch", "--list", "tsk/t2-*"]).is_empty());
     assert!(hook.git(&["branch", "--list", "tsk/t2-*"]).is_empty());
 
-    let refused = tsk_with_path(&state, &bin, &[hook_env], &["clean", "T1", "--merge"]);
-    assert_eq!(refused.code, Some(1), "{refused:?}");
+    let before = hook.git(&["for-each-ref"]);
+    // Without a pull request, it merges on this machine.
+    let merged = tsk_with_path(&state, &bin, &[hook_env], &["clean", "T1", "--merge"]);
+    assert_eq!(merged.code, Some(0), "{merged:?}");
+    assert!(repo.git(&["branch", "--list", "tsk/t1-*"]).is_empty());
+    assert_eq!(hook.git(&["for-each-ref"]), before);
     let seen = fs::read_to_string(&log).expect("gh ran");
     assert!(seen.lines().all(|dir| dir == "unset"), "{seen}");
 }

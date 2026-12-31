@@ -28,8 +28,10 @@ pub struct CleanupRow {
     pub dirty_files: Vec<String>,
     /// Another worktree has the branch checked out: cleanup keeps it, merged or not.
     pub checked_out_elsewhere: bool,
-    /// It worked in the project's own folder: cleanup only closes its pane.
+    /// It worked in the project's own folder, which cleanup never removes.
     pub in_place: bool,
+    /// The branch and its base in this repository.
+    pub here: crate::dispatch::BranchHere,
     pub branch_merged: bool,
     pub workspace_exists: bool,
     pub warning: Option<String>,
@@ -57,9 +59,9 @@ pub struct CleanupPr {
     pub probe: Option<crate::dispatch::PrProbe>,
     /// What the lookup found.
     pub landed: Option<crate::dispatch::pr::PrProbeResult>,
-    /// `m` merged this PR: the row's cleanup fetches the base itself rather than trusting the
-    /// card's pre-merge check, and gh's answer confirms a squash or rebase.
-    pub merged: Option<crate::dispatch::MergeOutcome>,
+    /// What `m` merged. After a PR the row's cleanup fetches the base itself rather than trusting
+    /// the card's pre-merge check, and gh's answer confirms a squash or rebase.
+    pub merged: Option<crate::dispatch::TaskMerge>,
     /// `m`'s merge failed: gh's reason, on one line. Nothing about the task changed.
     pub merge_failed: Option<String>,
 }
@@ -75,9 +77,32 @@ impl CleanupRow {
         true
     }
 
-    /// `m` would merge this row: clean, not merged yet, with an open PR into the recorded base,
-    /// and no other worktree holding the branch (its cleanup would keep it).
+    /// `m` would merge this row: its open PR, or its branch on this machine.
     pub fn mergeable(&self) -> bool {
+        self.pr_mergeable() || self.merges_here()
+    }
+
+    /// `m` would merge the branch into the local base, without a pull request: clean, not merged
+    /// yet, on this machine, and no other worktree holding the branch.
+    pub fn merges_here(&self) -> bool {
+        !self.dirty
+            && !self.checked_out_elsewhere
+            && self.pr.merged.is_none()
+            && !self.checking()
+            && !self.branch_deletable()
+            && self.here.tip.is_some()
+            && self.here.base.is_some()
+            && self.inspected.as_ref().is_some_and(|it| it.env.is_none())
+            && self
+                .pr
+                .landed
+                .as_ref()
+                .is_some_and(|landed| crate::dispatch::without_pull_request(&landed.lookup))
+    }
+
+    /// Clean, not merged yet, with an open PR into the recorded base, and no other worktree
+    /// holding the branch (its cleanup would keep it).
+    pub fn pr_mergeable(&self) -> bool {
         !self.dirty
             && !self.checked_out_elsewhere
             && self.pr.merged.is_none()
@@ -174,20 +199,35 @@ impl CleanupRow {
         self.checking() || self.check_failed
     }
 
-    /// `y` deletes the branch: a completed check confirmed the merge into an available base,
-    /// or GitHub merged the branch's exact tip (a squash or rebase).
+    /// The branch is merged: a completed check confirmed the merge into an available base, the
+    /// local base has it, or GitHub merged its exact tip (a squash or rebase).
     pub fn branch_deletable(&self) -> bool {
         !self.merge_unconfirmed()
             && self.unreachable_remote.is_none()
             && self.base_available
-            && (self.branch_merged || self.pr_merged_at_tip())
+            && (self.branch_merged || self.here.merged() || self.pr_merged_at_tip())
+    }
+
+    /// A merged branch can go. One that the project's folder has checked out needs a base to
+    /// switch to.
+    pub fn deletes_when_merged(&self) -> bool {
+        !self.in_place || !self.here.checked_out || self.here.base.is_some()
+    }
+
+    /// The commit of the branch that `m` merged on this machine.
+    pub fn tip_merged_here(&self) -> Option<String> {
+        let merged = self.pr.merged.as_ref()?;
+        merged.tip_merged_here().map(str::to_string)
     }
 
     /// The ref policy `y` cleans this row with: the card already refreshed the base off the
     /// event loop, so cleanup never fetches; an unfinished, failed or offline check keeps
     /// the branch.
     pub fn cleanup_refs(&self) -> crate::dispatch::CleanupRefs {
-        if self.pr.merged.is_some() {
+        if matches!(
+            self.pr.merged,
+            Some(crate::dispatch::TaskMerge::PullRequest(_))
+        ) {
             // The base moved on GitHub after the card checked it: fetch it again.
             crate::dispatch::CleanupRefs::Fetch
         } else if self.merge_unconfirmed() {
@@ -199,8 +239,8 @@ impl CleanupRow {
         }
     }
 
-    /// `y` cleans this dispatch. A dirty worktree is never removed, and the project's own folder
-    /// loses nothing.
+    /// `y` cleans this dispatch. A dirty worktree is never removed, and a dirty project folder
+    /// stays as it is.
     pub fn cleanable(&self) -> bool {
         !self.dirty || self.in_place
     }

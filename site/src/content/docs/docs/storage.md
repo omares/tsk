@@ -44,6 +44,7 @@ Where tsk keeps your tasks and settings, how to configure it, and how to back it
 | `fetch-stamps.json` | When each repository's remote was last fetched. Dispatch, the base picker, and cleanup reuse a fetch from the last 60 seconds. Safe to delete |
 | `launchers/` | Dispatch launchers. Each one deletes itself once its agent starts |
 | `launching/` | Marks of launches under way. One left by an [interrupted launch](/docs/dispatch/#interrupted-launches) tells the next dispatch what to pick up |
+| `merging/` | Locks for merges on this machine, and the temporary worktree of one whose base is checked out nowhere |
 | `cleanups/` | Marks of worktree removals under way. After an interrupted removal, the next cleanup refuses and says how to finish by hand |
 | `worktrees/` | [Dispatch](/docs/dispatch/#names) worktrees, one folder per repository, unless [`[project."<path>"]`](#project-settings) or [`[dispatch]`](#worktree-location) moves them. Never backed up |
 
@@ -328,7 +329,7 @@ What a pane means for relaunch and cleanup: [tab or pane](/docs/dispatch/#tab-or
 
 ### Merge method
 
-`m` on the [cleanup card](/docs/dispatch/#merge-the-pull-request), and `--merge` on [`tsk status … done`](/docs/cli/#status) and [`tsk clean`](/docs/cli/#clean), merge the task's pull request with the GitHub CLI. The `[merge]` table picks how:
+`m` on the [cleanup card](/docs/dispatch/#merge-the-pull-request), and `--merge` on [`tsk status … done`](/docs/cli/#status) and [`tsk clean`](/docs/cli/#clean), merge the task's pull request with the GitHub CLI, or its branch [on this machine](/docs/dispatch/#merge-without-a-pull-request) when it has none. The `[merge]` table picks how:
 
 ```toml
 [merge]

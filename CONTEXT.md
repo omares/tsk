@@ -283,6 +283,9 @@ this file names things.
   and `tsk clean T12`. Merges the task's open pull request through `gh` with the merge
   method, then completes and cleans up. tsk finds the pull request by branch name, stores
   nothing about it, and never deletes remote branches.
+- **merge without a pull request**: the same `m` or `--merge` for a task without one. Merges its
+  branch into the local branch of its base with Git alone, undoes whatever stops it, and never
+  pushes.
 - **merge method**: `[merge] method` in `config.toml`: `merge`, `squash`, or `rebase`.
 
 ## Store & backup

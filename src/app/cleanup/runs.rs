@@ -29,6 +29,7 @@ fn start_due_cleanup(
         let run = &mut *run;
         for (planned, row) in run.plan.iter_mut().zip(&run.waiting) {
             planned.refs = row.cleanup_refs();
+            planned.merged_tip = row.tip_merged_here();
         }
         for row in &mut run.rows {
             if row.state == CleanupRowState::Checking {

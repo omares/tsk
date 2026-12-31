@@ -107,7 +107,8 @@ pub(in crate::app) fn offer_cleanup_prompt_for(
             remote: None,
             warning: preview.inspection.warning,
             workspace_warning: None,
-            branch_reason: Some(dispatch::BranchRetentionReason::MissingWorktree),
+            branch_reason: (!preview.inspection.here.gone)
+                .then_some(dispatch::BranchRetentionReason::MissingWorktree),
             number: preview.number,
             title: preview.title,
             worktree_path: preview.record.worktree,
@@ -115,7 +116,10 @@ pub(in crate::app) fn offer_cleanup_prompt_for(
             base: preview.record.base.or(preview.record.base_ref),
             workspace_id: preview.record.session,
             worktree: WorktreeCleanup::Missing,
-            branch: BranchCleanup::Kept,
+            branch: match preview.inspection.here.gone {
+                true => BranchCleanup::Gone,
+                false => BranchCleanup::Kept,
+            },
             workspace,
         };
         return Ok(CleanupOffer::MissingConverged {
@@ -147,7 +151,10 @@ pub(in crate::app) fn close_converged_workspace(
             format!("done T{}", result.number),
             "worktree already gone".to_string(),
         ],
-        after: vec!["branch kept".into()],
+        after: (result.branch == BranchCleanup::Kept)
+            .then(|| "branch kept".into())
+            .into_iter()
+            .collect(),
         noun: crate::domain::AgentHost::noun_of(&result.workspace_id),
         counted: false,
         released,
@@ -277,6 +284,7 @@ fn cleanup_row(
         dirty_files: preview.inspection.dirty_files,
         checked_out_elsewhere: preview.inspection.checked_out_elsewhere,
         in_place: preview.inspection.in_place,
+        here: preview.inspection.here,
         branch_merged: preview.inspection.branch_merged,
         base_available: preview.inspection.base_available,
         warning: preview.inspection.warning,

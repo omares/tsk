@@ -870,6 +870,7 @@ fn a_launch_goes_by_the_profile_there_and_the_approved_brief() {
         number: 1,
         project: APP.into(),
         record: record.clone(),
+        local: None,
     };
     let method = crate::agents::MergeMethod::Squash;
     let merged = merge_row(&mut rig.board(), &row, method).expect("merge");
@@ -1451,6 +1452,7 @@ impl Rig {
             number: 1,
             project: APP.into(),
             record: record.clone(),
+            local: None,
         }
     }
 

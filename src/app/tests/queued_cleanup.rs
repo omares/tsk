@@ -74,6 +74,7 @@ impl DispatchHost for CheckHost {
         }
         Ok(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,
@@ -1192,6 +1193,7 @@ impl DispatchHost for OffThreadHost {
         assert!(released.is_ok(), "the test releases every inspection");
         Ok(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

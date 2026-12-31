@@ -14,8 +14,8 @@ use crate::cli::steps::StepsResult;
 use crate::cli::trash::TrashRestoreResult;
 use crate::cli::CliOutput;
 use crate::dispatch::{
-    BranchCleanup, CleanupResult, DispatchResult, PromptPreview, WorkspaceCleanup, WorktreeCleanup,
-    WorktreeSource,
+    BranchCleanup, CleanupResult, DispatchResult, PromptPreview, TaskMerge, WorkspaceCleanup,
+    WorktreeCleanup, WorktreeSource,
 };
 use crate::domain::{HumanStatus, TaskName};
 use crate::text::terminal_text;
@@ -240,9 +240,20 @@ pub fn status_name(status: HumanStatus) -> &'static str {
     }
 }
 
-/// `--merge`'s first line: which PR merged and how, and a remote branch the merge left.
+/// `--merge`'s first line: what merged and how, and a remote branch the merge left, or how much
+/// of the base is not pushed.
 pub fn merged(merged: &crate::cli::clean::Merged) -> String {
-    let outcome = &merged.outcome;
+    let outcome = match &merged.outcome {
+        TaskMerge::PullRequest(outcome) => outcome,
+        TaskMerge::Here(merge) => {
+            let (number, base) = (merged.number, &merge.base);
+            let mut line = format!("merged T{number} into {base} ({})", merge.method.name());
+            if let Some(ahead) = &merge.ahead {
+                line.push_str(&format!(" · {}", ahead.line(base)));
+            }
+            return format!("{}\n", terminal_text(&line));
+        }
+    };
     let mut line = format!(
         "merged T{} pull request #{} ({})",
         merged.number,
@@ -273,6 +284,7 @@ pub fn cleaned_merged(
     let branch = match result.branch {
         BranchCleanup::Removed => "removed",
         BranchCleanup::Kept => "kept",
+        BranchCleanup::Gone => "missing",
     };
     let (workspace, workspace_detail) = match result.workspace {
         WorkspaceCleanup::Removed => ("removed", "removed"),
@@ -302,6 +314,7 @@ pub fn cleaned_merged(
     } else {
         let branch_detail = match branch_reason {
             Some(reason) => format!("{branch}, {}", terminal_text(&reason)),
+            None if result.branch == BranchCleanup::Gone => "already gone".to_string(),
             None => branch.to_string(),
         };
         let warning = warning

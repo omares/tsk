@@ -272,6 +272,7 @@ fn cleanup_popup_maps_explicit_choices_and_paints_the_guardrail_state() {
     let (_, mut model, id) = board_with_task("clean me", HumanStatus::Started);
     model.begin_cleanup_prompt(CleanupPrompt::single(CleanupRow {
         in_place: false,
+        here: Default::default(),
         merge_check: None,
         check_failed: false,
         pr: Default::default(),
@@ -389,6 +390,7 @@ fn cleanup_prompt_is_cursor_only_and_dirty_confirmation_still_completes() {
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: true,
@@ -587,6 +589,7 @@ fn dispatched_board_for_merge_check(label: &str) -> (DomainState, BoardModel, uu
 fn merge_check_host(cached_merged: bool, fetched_merged: bool) -> MergeCheckHost {
     let inspection = |branch_merged| CleanupInspection {
         in_place: false,
+        here: Default::default(),
         unreachable_remote: None,
         worktree_exists: true,
         dirty: false,
@@ -806,6 +809,7 @@ fn missing_worktree_converges_cleaned_and_done_in_one_board_save_without_a_popup
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: false,
             dirty: false,
@@ -889,6 +893,7 @@ fn cleanup_offer_skips_done_and_archived_tasks_without_inspection_or_mutation() 
         let mut host = CleanupHost {
             inspection: Some(CleanupInspection {
                 in_place: false,
+                here: Default::default(),
                 unreachable_remote: None,
                 worktree_exists: true,
                 dirty: false,
@@ -955,6 +960,7 @@ fn cleanup_offer_defers_to_the_archived_project_read_only_refusal() {
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,
@@ -1027,6 +1033,7 @@ fn successful_popup_cleanup_saves_completion_first_and_undo_reverses_only_status
     let mut host = CleanupHost {
         inspection: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             worktree_exists: true,
             dirty: false,

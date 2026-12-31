@@ -15,6 +15,7 @@ mod host;
 mod job;
 mod launch;
 mod launcher;
+mod local_merge;
 mod naming;
 pub mod pr;
 mod record;
@@ -79,6 +80,10 @@ pub use launch::{
 #[doc(hidden)]
 pub use launcher::test_launcher_path;
 pub use launcher::{powershell_launch_line, sh_launch_line};
+pub use local_merge::{
+    local_base, merge_task, without_pull_request, Ahead, BaseHere, BranchHere, LocalMerge,
+    LocalPick, TaskMerge,
+};
 pub use naming::{
     agent_name, agent_naming_command, approved_brief, ensure_platform_supported, name_agent,
     spawn_agent_naming, spawn_agent_naming_process, workspace_label, DispatchNames,

@@ -13,7 +13,7 @@ const NAMED_TASKS: usize = 6;
 /// One of the card's choices, by its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CleanupChoice {
-    /// `m`: merge the open pull request first.
+    /// `m`: merge first, the open pull request or the branch on this machine.
     Merge,
     /// `y`: mark done and tidy up.
     Clean,
@@ -49,6 +49,8 @@ pub type CleanupOption = CardOption<CleanupChoice>;
 pub enum RowVerdict {
     /// Uncommitted work: nothing but `n` touches it.
     Uncommitted,
+    /// The branch is deleted already.
+    Gone,
     /// The pull-request lookup is still running.
     CheckingPr,
     /// Merged and confirmed: `y` deletes the branch. The PR number when GitHub said so.
@@ -97,6 +99,9 @@ impl CleanupRow {
     pub fn verdict(&self) -> RowVerdict {
         if self.dirty {
             return RowVerdict::Uncommitted;
+        }
+        if self.here.gone {
+            return RowVerdict::Gone;
         }
         if self.pr.probe.is_some() {
             return RowVerdict::CheckingPr;
@@ -236,12 +241,16 @@ impl CleanupRow {
                     "{open}{count} in the worktree{names}: commit or discard {it} to merge or tidy up"
                 )
             }
+            RowVerdict::Gone => "Nothing left to merge".into(),
             RowVerdict::CheckingPr => "checking pull request…".into(),
             RowVerdict::Merged { pr: Some(pr) } => format!("PR #{pr} merged into {base} ✓"),
             RowVerdict::Merged { pr: None } => format!("Merged into {base} ✓"),
             RowVerdict::OpenPr { pr } => format!("PR #{pr} is still open:"),
             RowVerdict::CheckingMerge => format!("Checking merge into {base}…"),
             RowVerdict::MergedKept(text) => text,
+            RowVerdict::Unconfirmed(reason) if self.merges_here() => {
+                format!("Can't tell if it's merged: {reason}")
+            }
             RowVerdict::Unconfirmed(reason) => {
                 format!("Can't tell if it's merged: {reason} · the branch is kept")
             }
@@ -258,6 +267,7 @@ impl CleanupRow {
                 (count, Some(names)) => format!("{count} · {names}"),
                 (count, None) => count,
             },
+            RowVerdict::Gone => "nothing left to merge".into(),
             RowVerdict::CheckingPr | RowVerdict::CheckingMerge => "checking…".into(),
             RowVerdict::Merged { pr: Some(pr) } => format!("PR #{pr} merged into {base} ✓"),
             RowVerdict::Merged { pr: None } => format!("merged into {base} ✓"),
@@ -266,6 +276,22 @@ impl CleanupRow {
             RowVerdict::Unconfirmed(reason) => format!("can't tell if merged: {reason}"),
             RowVerdict::NotMerged(Some(cause)) => format!("not merged · {cause}"),
             RowVerdict::NotMerged(None) => format!("not merged into {base}"),
+        }
+    }
+
+    /// How far the base is ahead of its remote, for a row that `m` merges on this machine.
+    pub fn ahead_line(&self) -> Option<String> {
+        let base = self.here.base.as_ref().filter(|_| self.merges_here())?;
+        let ahead = base.ahead.as_ref()?;
+        Some(format!("{} · m pushes nothing", ahead.line(&base.name)))
+    }
+
+    /// The row's line while `m` merges it.
+    pub fn merging_line(&self) -> String {
+        match (self.open_pr(), &self.here.base) {
+            (None, Some(base)) => format!("Merging into {}…", base.name),
+            (Some(pr), _) => format!("Merging PR #{pr} with gh…"),
+            (None, None) => "Merging PR with gh…".into(),
         }
     }
 
@@ -360,12 +386,28 @@ fn owned(one: bool, branch: bool, pane: bool, (single_pane, many_panes): PaneNou
     format!("{} {}", if one { "its" } else { "their" }, and_list(&items))
 }
 
+/// `switch the project folder to main`.
+fn switch_folder(row: &CleanupRow) -> String {
+    let base = row.here.base.as_ref().map(|base| base.name.clone());
+    format!(
+        "switch the project folder to {}",
+        base.unwrap_or_else(|| row.base_name())
+    )
+}
+
 /// The marked set's rows sorted by what the options do to them.
 #[derive(Default)]
 struct Buckets {
     open: Vec<(String, u64)>,
+    /// Those that `m` merges on this machine, by the base they go into.
+    here: Vec<(String, Vec<String>)>,
+    /// Worktrees whose branch goes too: under `m`, and under `y`.
+    merged_by_m: Vec<String>,
     merged: Vec<String>,
+    /// Worktrees that `m` leaves unmerged.
     other: Vec<String>,
+    /// Worktrees whose branch is deleted already.
+    gone: Vec<String>,
     dirty: Vec<String>,
     /// Targets without a row (no dispatch, worktree gone, can't inspect): `y` and `n` mark
     /// them done.
@@ -374,15 +416,24 @@ struct Buckets {
     refused: Vec<String>,
     /// Targets with no worktree to remove whose agent pane is open: `y` and `m` close it.
     closed_panes: Vec<String>,
-    /// Targets that worked in the project's own folder: only their agent panes are closed.
+    /// Targets that worked in the project's own folder, which is not removed.
     in_place: Vec<String>,
+    /// Those of them whose branch goes under `m`, and under `y`, and what the folder is switched
+    /// to for it.
+    in_place_merged_by_m: Vec<String>,
+    in_place_merged: Vec<String>,
+    switch_by_m: Option<String>,
+    switch: Option<String>,
+    /// Those of them whose branch is deleted already.
+    in_place_gone: Vec<String>,
     /// `other` holds only branches known not to be merged.
     other_not_merged: bool,
     /// A tidied row still has its agent pane.
     pane: bool,
-    /// The same, among the open and merged rows, and among the others.
+    /// The same, among the rows `m` leaves merged, among the others, and those without a branch.
     merged_pane: bool,
     other_pane: bool,
+    gone_pane: bool,
     checking: bool,
 }
 
@@ -427,41 +478,47 @@ impl CleanupPrompt {
                 false,
             )
         };
-        // What `y` and `m` do to the task here, `branch` going with its worktree or not.
-        let done = |branch: bool| match (row.in_place, pane) {
-            (false, _) => format!("mark done · {}", remove_list(branch, pane, noun)),
-            (true, true) => format!("mark done · close {}", noun.0),
-            (true, false) => "mark done".to_string(),
+        let tidies = row.deletes_when_merged();
+        // What `y` and `m` do to the task here, a `merged` branch going with it.
+        let done = |merged: bool| {
+            if !row.in_place {
+                return format!("mark done · {}", remove_list(merged, pane, noun));
+            }
+            let mut parts = vec!["mark done".to_string()];
+            if pane {
+                parts.push(format!("close {}", noun.0));
+            }
+            if merged && tidies {
+                if row.here.checked_out {
+                    parts.push(switch_folder(row));
+                }
+                parts.push("delete the branch".into());
+            } else if merged {
+                parts.push("keep the branch".into());
+            }
+            parts.join(" · ")
         };
+        let clean = |text: String, bold| option(CleanupChoice::Clean, text, bold);
         match row.verdict() {
             RowVerdict::CheckingPr => Vec::new(),
-            verdict if row.in_place && !matches!(verdict, RowVerdict::OpenPr { .. }) => vec![
-                option(
-                    CleanupChoice::Clean,
-                    format!("{} · keep the branch", done(false)),
-                    matches!(verdict, RowVerdict::Merged { .. }),
-                ),
+            RowVerdict::Uncommitted if row.in_place => vec![
+                clean(format!("{} · keep the branch", done(false)), false),
                 keep(""),
             ],
             RowVerdict::Uncommitted => vec![keep("don't merge · ")],
+            RowVerdict::Gone => vec![clean(done(false), true), keep("")],
             RowVerdict::OpenPr { pr } => vec![
                 option(
                     CleanupChoice::Merge,
                     format!(
-                        "{} PR #{pr} to {} · {}{}",
+                        "{} PR #{pr} to {} · {}",
                         merge_verb(self.method),
                         row.base_name(),
-                        done(true),
-                        if row.in_place {
-                            " · keep the branch"
-                        } else {
-                            ""
-                        }
+                        done(true)
                     ),
                     true,
                 ),
-                option(
-                    CleanupChoice::Clean,
+                clean(
                     format!(
                         "don't merge · {} · keep the branch and the PR open",
                         done(false)
@@ -470,47 +527,41 @@ impl CleanupPrompt {
                 ),
                 keep("don't merge · "),
             ],
-            RowVerdict::Merged { .. } => vec![
-                option(
-                    CleanupChoice::Clean,
-                    format!("mark done · {}", remove_list(true, pane, noun)),
-                    true,
-                ),
-                keep(""),
-            ],
+            RowVerdict::Merged { .. } => vec![clean(done(true), true), keep("")],
             RowVerdict::CheckingMerge => vec![
-                option(
-                    CleanupChoice::Clean,
-                    format!(
-                        "mark done · {} · delete the branch if merged",
-                        remove_list(false, pane, noun)
-                    ),
+                clean(
+                    format!("{} · delete the branch if merged", done(false)),
                     false,
                 ),
                 keep(""),
             ],
-            RowVerdict::NotMerged(_) => vec![
-                option(
-                    CleanupChoice::Clean,
-                    format!(
-                        "mark done · {} · keep the branch (not merged)",
-                        remove_list(false, pane, noun)
-                    ),
-                    false,
-                ),
-                keep(""),
-            ],
-            RowVerdict::MergedKept(_) | RowVerdict::Unconfirmed(_) => vec![
-                option(
-                    CleanupChoice::Clean,
-                    format!(
-                        "mark done · {} · keep the branch",
-                        remove_list(false, pane, noun)
-                    ),
-                    false,
-                ),
-                keep(""),
-            ],
+            verdict @ (RowVerdict::NotMerged(_)
+            | RowVerdict::MergedKept(_)
+            | RowVerdict::Unconfirmed(_)) => {
+                let here = row.here.base.as_ref().filter(|_| row.merges_here());
+                let unless = if here.is_some() {
+                    "don't merge · "
+                } else {
+                    ""
+                };
+                let why = match verdict {
+                    RowVerdict::NotMerged(_) => " (not merged)",
+                    _ => "",
+                };
+                let merge = here.map(|base| {
+                    let verb = merge_verb(self.method);
+                    option(
+                        CleanupChoice::Merge,
+                        format!("{verb} into {} · {}", base.name, done(true)),
+                        true,
+                    )
+                });
+                let tidy = format!("{unless}{} · keep the branch{why}", done(false));
+                merge
+                    .into_iter()
+                    .chain([clean(tidy, false), keep(unless)])
+                    .collect()
+            }
         }
     }
 
@@ -519,43 +570,75 @@ impl CleanupPrompt {
             other_not_merged: true,
             ..Buckets::default()
         };
+        // Named after those with a pull request, whatever order the rows are in.
+        let (mut merged_here, mut merged_before) = (Vec::new(), Vec::new());
         for row in &self.rows {
             let name = format!("T{}", row.number);
             let verdict = row.verdict();
-            if row.in_place {
-                match verdict {
-                    RowVerdict::CheckingPr | RowVerdict::CheckingMerge => buckets.checking = true,
-                    RowVerdict::OpenPr { pr } => buckets.open.push((name.clone(), pr)),
-                    _ => {}
+            let here = row.here.base.as_ref().filter(|_| row.merges_here());
+            if let Some(base) = here {
+                let into = buckets.here.iter_mut().find(|(name, _)| *name == base.name);
+                match into {
+                    Some((_, names)) => names.push(name.clone()),
+                    None => buckets.here.push((base.name.clone(), vec![name.clone()])),
                 }
+            }
+            if let RowVerdict::OpenPr { pr } = verdict {
+                buckets.open.push((name.clone(), pr));
+            }
+            let is_merged = matches!(verdict, RowVerdict::Merged { .. });
+            let merged_by_m =
+                is_merged || here.is_some() || matches!(verdict, RowVerdict::OpenPr { .. });
+            buckets.checking |=
+                matches!(verdict, RowVerdict::CheckingPr | RowVerdict::CheckingMerge);
+            if row.in_place {
                 if row.workspace_exists {
                     buckets.closed_panes.push(name.clone());
+                }
+                if verdict == RowVerdict::Gone {
+                    buckets.in_place_gone.push(name.clone());
+                }
+                let switch = row.here.checked_out.then(|| switch_folder(row));
+                if merged_by_m && row.deletes_when_merged() {
+                    buckets.in_place_merged_by_m.push(name.clone());
+                    buckets.switch_by_m = buckets.switch_by_m.take().or(switch.clone());
+                }
+                if is_merged && row.deletes_when_merged() {
+                    buckets.in_place_merged.push(name.clone());
+                    buckets.switch = buckets.switch.take().or(switch);
                 }
                 buckets.in_place.push(name);
                 continue;
             }
             let pane = !matches!(verdict, RowVerdict::Uncommitted) && row.workspace_exists;
             buckets.pane |= pane;
+            if is_merged {
+                buckets.merged.push(name.clone());
+            }
             match verdict {
                 RowVerdict::Uncommitted => buckets.dirty.push(name),
-                RowVerdict::CheckingPr | RowVerdict::CheckingMerge => buckets.checking = true,
-                RowVerdict::OpenPr { pr } => {
-                    buckets.merged_pane |= pane;
-                    buckets.open.push((name, pr));
+                RowVerdict::CheckingPr | RowVerdict::CheckingMerge => {}
+                RowVerdict::Gone => {
+                    buckets.gone_pane |= pane;
+                    buckets.gone.push(name);
                 }
-                RowVerdict::Merged { .. } => {
+                _ if merged_by_m => {
                     buckets.merged_pane |= pane;
-                    buckets.merged.push(name);
+                    match (here, is_merged) {
+                        (Some(_), _) => merged_here.push(name),
+                        (_, true) => merged_before.push(name),
+                        _ => buckets.merged_by_m.push(name),
+                    }
                 }
-                RowVerdict::MergedKept(_)
-                | RowVerdict::Unconfirmed(_)
-                | RowVerdict::NotMerged(_) => {
+                _ => {
                     buckets.other_pane |= pane;
                     buckets.other_not_merged &= matches!(verdict, RowVerdict::NotMerged(_));
                     buckets.other.push(name);
                 }
             }
         }
+        buckets.merged_by_m.extend(merged_here);
+        buckets.merged_by_m.extend(merged_before);
         if let Some(bulk) = &self.bulk {
             buckets.extra.extend(bulk.plain.iter().cloned());
             buckets
@@ -578,16 +661,10 @@ impl CleanupPrompt {
         if b.checking {
             return Vec::new();
         }
-        let open_names = b
-            .open
-            .iter()
-            .map(|(name, _)| name.clone())
-            .filter(|name| !b.in_place.contains(name))
-            .collect::<Vec<_>>();
-        let total = open_names.len()
+        let total = b.merged_by_m.len()
             + b.in_place.len()
-            + b.merged.len()
             + b.other.len()
+            + b.gone.len()
             + b.dirty.len()
             + b.extra.len();
         let done_phrase = |names: &[String]| {
@@ -598,7 +675,8 @@ impl CleanupPrompt {
             }
         };
         let mut options = Vec::new();
-        if !b.open.is_empty() {
+        let merges = !b.open.is_empty() || !b.here.is_empty();
+        if merges {
             let prs = if b.open.len() > NAMED_TASKS {
                 format!("{} PRs", b.open.len())
             } else {
@@ -610,14 +688,25 @@ impl CleanupPrompt {
                 )
             };
             // One group per kind of task, each saying all `m` does to it.
-            let done = [open_names.clone(), b.merged.clone()].concat();
-            let mut parts = vec![format!("{} {prs}", merge_verb(self.method))];
-            if !done.is_empty() {
-                parts.push(format!(
-                    "{}, remove {}",
-                    done_phrase(&done),
-                    owned(done.len() == 1, true, b.merged_pane, noun)
-                ));
+            let verb = merge_verb(self.method);
+            let mut parts = Vec::new();
+            if !b.open.is_empty() {
+                parts.push(format!("{verb} {prs}"));
+            }
+            for (base, names) in &b.here {
+                parts.push(format!("{verb} {} into {base}", tasks(names)));
+            }
+            for (names, branch, pane) in [
+                (&b.merged_by_m, true, b.merged_pane),
+                (&b.gone, false, b.gone_pane),
+            ] {
+                if !names.is_empty() {
+                    parts.push(format!(
+                        "{}, remove {}",
+                        done_phrase(names),
+                        owned(names.len() == 1, branch, pane, noun)
+                    ));
+                }
             }
             if !b.other.is_empty() {
                 let one = b.other.len() == 1;
@@ -644,6 +733,14 @@ impl CleanupPrompt {
             if !plain.is_empty() {
                 parts.push(done_phrase(&plain));
             }
+            parts.extend(b.switch_by_m.clone());
+            if !b.in_place_merged_by_m.is_empty() {
+                let names = &b.in_place_merged_by_m;
+                parts.push(format!(
+                    "delete {}",
+                    possessive(names, "branch", "branches")
+                ));
+            }
             if !b.closed_panes.is_empty() {
                 parts.push(close_panes(&b.closed_panes, noun));
             }
@@ -657,11 +754,11 @@ impl CleanupPrompt {
                 bold: true,
             });
         }
-        let tidy = [open_names.clone(), b.merged.clone(), b.other.clone()].concat();
+        let tidy = [b.merged_by_m.clone(), b.other.clone(), b.gone.clone()].concat();
         if !tidy.is_empty() || !b.in_place.is_empty() {
             let done = [tidy.clone(), b.in_place.clone(), b.extra.clone()].concat();
             let mut parts = Vec::new();
-            if !b.open.is_empty() {
+            if merges {
                 parts.push("don't merge".to_string());
             }
             parts.push(done_phrase(&done));
@@ -691,13 +788,19 @@ impl CleanupPrompt {
                     )
                 });
             }
-            if !b.merged.is_empty() {
+            parts.extend(b.switch.clone());
+            let deleted = [b.merged.clone(), b.in_place_merged.clone()].concat();
+            if !deleted.is_empty() {
                 parts.push(format!(
                     "delete {}",
-                    possessive(&b.merged, "branch", "branches")
+                    possessive(&deleted, "branch", "branches")
                 ));
             }
-            let kept = [open_names, b.other.clone(), b.in_place.clone()].concat();
+            let kept = [b.merged_by_m, b.other, b.in_place.clone()]
+                .concat()
+                .into_iter()
+                .filter(|name| !deleted.contains(name) && !b.in_place_gone.contains(name))
+                .collect::<Vec<_>>();
             if !kept.is_empty() {
                 parts.push(format!("keep {}", possessive(&kept, "branch", "branches")));
             }
@@ -710,7 +813,7 @@ impl CleanupPrompt {
             options.push(CleanupOption {
                 choice: CleanupChoice::Clean,
                 text: parts.join(" · "),
-                bold: b.open.is_empty() && !b.merged.is_empty(),
+                bold: !merges && !deleted.is_empty(),
             });
         }
         let everyone = [tidy, b.in_place, b.dirty.clone(), b.extra.clone()].concat();

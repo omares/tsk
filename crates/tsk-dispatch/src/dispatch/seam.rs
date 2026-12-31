@@ -25,7 +25,8 @@ use super::{
     pr,
     reply::{run_reply_job, ReplyJob},
     review::{launch_reviewer_with_host, ReviewLaunchJob, ReviewLaunchRequest, ReviewPane},
-    HostKind, MergeRow, PrLookup, PrLookupError, PrProbe, PullRequest, WorkspaceClosed,
+    HostKind, LocalMerge, LocalPick, MergeRow, PrLookup, PrLookupError, PrProbe, PullRequest,
+    WorkspaceClosed,
 };
 
 /// Which shell a host launches agents through and whose filesystem rules cleanup meets.
@@ -254,6 +255,22 @@ pub trait DispatchHost {
         _previous: &str,
     ) -> Result<(), String> {
         Err("working on a branch in the project folder is not supported".into())
+    }
+    /// Switch `project`'s own folder from the branch of `record` to the local branch of its base.
+    /// Nothing when another branch is checked out there. Refuses while there are uncommitted changes.
+    fn leave_for_base(&mut self, _project: &Path, _record: &Dispatch) -> Result<(), String> {
+        Ok(())
+    }
+    /// Merge the branch of `record` into the local branch of its base, as long as it is at the
+    /// picked commit. Nothing is pushed, and a merge that fails leaves everything as it was.
+    fn merge_locally(
+        &mut self,
+        _project: &Path,
+        _record: &Dispatch,
+        _pick: &LocalPick,
+        _method: MergeMethod,
+    ) -> Result<LocalMerge, String> {
+        Err("merging on this machine is not supported".into())
     }
     /// Whether `project` has a Git remote. A host that cannot tell says yes.
     fn has_remote(&mut self, _project: &Path) -> bool {

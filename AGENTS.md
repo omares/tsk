@@ -943,13 +943,23 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   `{agent_pane}` is the pane of the agent that the `dispatched` event names, checked by its name:
   a diff tool sends review comments there, so another agent's pane counts as none.
 - Cleanup never deletes uncommitted work or a branch it cannot confirm is merged into the
-  recorded base (a failed fetch keeps the branch), and only removes the recorded worktree
+  recorded base or the local branch of that name (a failed fetch keeps the branch, unless tsk just
+  merged it here), and only removes the recorded worktree
   (registered with git, matching the herdr entry's path, never the project root). It runs
   off the event loop after the completion is saved; quit waits for it. A missing worktree
   converges to `cleaned`. CLI `status done` never prompts.
 - A dispatch whose recorded `worktree` is the project's own folder works in place
   (`system/in_place.rs`). That path is the only sign of it, so no store field says so. Its cleanup
-  returns before any code that removes a checkout or a branch.
+  returns before any code that removes a checkout (`clean_in_place`). It switches the folder to the
+  base only for a branch that is merged, and only while that branch is still checked out.
+- Whatever switches a project's folder or merges there holds the repository (`hold_repository`): a done
+  starts the next task in the same moment that its cleanup switches back.
+- A merge on this machine (`system/merge.rs`) starts only in a checkout without uncommitted, untracked
+  or endangered ignored files. That is what makes `git reset --merge` a safe undo for all three methods.
+- It is of the commit that was seen, and cleanup deletes the branch only at that commit
+  (`CleanupPlanRow::merged_tip`): a squash or a rebase leaves no ancestry to ask for.
+- It is only offered where no pull request can be open (`without_pull_request`), never pushes, and is
+  refused for another machine, where only a signed approval merges.
 - A launch in place refuses uncommitted work, never stashes, and never replaces an ignored file. It
   also refuses beside another task in the same checkout (`refuse_held`). The launch notes are read
   before the board, and each launch has its note before it looks: two at once both see the other.

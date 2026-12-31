@@ -213,8 +213,8 @@ pub const STARTER_CONFIG: &str = r##"# tsk configuration
 # =============================================================================
 
 # `m` on the cleanup card (or `tsk status T12 done --merge`) merges the task's
-# open pull request with the GitHub CLI (`gh`), then marks the task done and
-# cleans up.
+# open pull request with the GitHub CLI (`gh`), or its branch on this machine
+# when it has none, then marks the task done and cleans up.
 #   method  "merge" (the default), "squash", or "rebase"
 # [merge]
 # method = "merge"
@@ -1291,7 +1291,7 @@ fn base64_text(value: &str) -> String {
     crate::text::base64_encode(value.as_bytes())
 }
 
-/// How `m` on the cleanup card and `--merge` merge a task's pull request: `[merge] method`
+/// How `m` on the cleanup card and `--merge` merge a task: `[merge] method`
 /// in `config.toml`. Without the setting, a merge commit, as GitHub's own default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MergeMethod {

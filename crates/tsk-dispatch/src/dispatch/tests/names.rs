@@ -298,6 +298,7 @@ fn again_keeps_recorded_names_after_a_retitle_and_never_rechecks_them() {
     let mut clean = FakeHost {
         cleanup: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             warning: None,
             base_available: true,
@@ -400,6 +401,7 @@ fn a_bad_worktree_root_refuses_as_agent_config_before_anything_is_created() {
     let mut clean = FakeHost {
         cleanup: Some(CleanupInspection {
             in_place: false,
+            here: Default::default(),
             unreachable_remote: None,
             warning: None,
             base_available: true,
