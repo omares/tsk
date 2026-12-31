@@ -356,6 +356,16 @@ command = ["lumiere", "diff", "{base_commit}...-", "--agent-target={agent_pane}"
 - When that agent is not running, tsk leaves out the argument with `{agent_pane}` and says so. For `"--to", "{agent_pane}"` it leaves out both, so put no option without a value right before it.
 - After the branch is rebased or the base is merged into it, a diff from `{base_commit}` also shows the base's own new changes. `origin/{base}...` compares with the base branch instead.
 
+When the tool opens, tsk sends the task's running agent a message with the tool's name:
+
+```text
+[tsk T12 diff opened] The user is reviewing in `hunk`. Use its skill or --help to watch for their notes.
+```
+
+- The name comes from `command`, without its directory. A wrapper is skipped: `env`, `nice`, `nohup`, `npx`, or `bunx`.
+- It needs no `{agent_pane}` in `command`.
+- When the agent is not running, the diff opens and nothing is sent.
+
 ### Board defaults
 
 The `[board]` table sets the initial [group and sort](/docs/board/#group-and-sort) layout, whether [live lines](/docs/board/#rows) show under rows, and the name the board calls you:

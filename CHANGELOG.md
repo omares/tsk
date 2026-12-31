@@ -53,7 +53,7 @@ first added in the same Unreleased section is not an entry: edit that entry inst
 - `tsk help add` shows the shape of a JSON plan.
 - `--fields` on `tsk list` and `tsk watch` picks one key inside an object, such as `block.why` or `review.done` ([short output](https://gettsk.sh/docs/cli/#short-output)).
 - A command in a terminal says once when an installed agent skill is older than your `tsk`, and how to update it ([agent skill](https://gettsk.sh/docs/install/#agent-skill)).
-- `i` on a dispatched task, or `tsk diff T12`, opens its worktree in the diff tool you set as `[diff] command`, and can name the task's agent to it ([diff](https://gettsk.sh/docs/task-page/#review-the-diff)).
+- `i` on a dispatched task, or `tsk diff T12`, opens its worktree in the diff tool you set as `[diff] command`, and tells the task's agent that you are reviewing ([diff](https://gettsk.sh/docs/task-page/#review-the-diff)).
 - In Rex, `ctrl+g` on a dispatched task, or `tsk focus T12`, goes to the pane its agent runs in ([go to the agent](https://gettsk.sh/docs/task-page/#go-to-the-agent)).
 - `placement = "split"` in `config.toml` opens agents in a pane beside yours, in Rex and Herdr. `"minimized"` opens a minimized pane in Rex ([setting](https://gettsk.sh/docs/storage/#placement)).
 - A list completes projects, threads, assignees, branches, and tasks as you type a token on the quick-add line ([name list](https://gettsk.sh/docs/capture/#name-list)).

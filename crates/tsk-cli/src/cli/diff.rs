@@ -7,6 +7,7 @@ use crate::cli::common;
 use crate::cli::context::InvocationContext;
 use crate::cli::parser::TaskAddress;
 use crate::dispatch::{prepare_diff, run_diff_here, DiffError, DiffRequest};
+use crate::domain::OWNER;
 use crate::store::TaskStore;
 
 pub fn run(
@@ -27,7 +28,11 @@ pub fn run(
     let request = DiffRequest::new(task, settings, context.host_kind())?;
     // The tool may stay open for hours. It needs none of the board.
     drop(state);
-    let prepared = prepare_diff(&request, &mut host)?;
+    let mut prepared = prepare_diff(&request, &mut host)?;
+    // The message says that the user is reviewing.
+    if context.actor != OWNER {
+        prepared.message = None;
+    }
     // Said before the tool takes the screen.
     if prepared.agent_gone {
         eprintln!(
@@ -35,5 +40,12 @@ pub fn run(
             request.number
         );
     }
-    run_diff_here(&request, &prepared, &mut host)
+    let opened = run_diff_here(&request, &prepared, &mut host)?;
+    if opened.agent_untold {
+        eprintln!(
+            "tsk diff: warning: could not tell T{}'s agent that the diff was open",
+            request.number
+        );
+    }
+    Ok(())
 }

@@ -1,7 +1,8 @@
 //! Open the configured diff tool (`[diff] command`) on a dispatched task's worktree.
 //!
 //! The board opens it in a pane beside itself, and `tsk diff` runs it in the terminal it was
-//! given in. Neither touches the store or the task's status.
+//! given in. Neither touches the store or the task's status. Both tell the task's agent, once the
+//! tool is open.
 
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
@@ -10,12 +11,13 @@ use crate::agents::{find_unix_program, DiffSettings, RenderContext, RenderedLaun
 use crate::domain::{AgentHost, Dispatch, Task};
 
 use super::{
+    exec::AgentMessage,
     job::Job,
     launcher::{
         launcher_command, launcher_key, own_launcher, powershell_launch_line, sh_launch_line,
     },
     naming::{agent_name, rendered_artifacts, rendered_steps},
-    reply::sits_where_dispatched,
+    reply::{deliver_here, delivery_text, sits_where_dispatched, Delivery},
     rex, DispatchHost, HostKind, HostPlatform, PaneAgent,
 };
 
@@ -151,20 +153,23 @@ pub struct PreparedDiff {
     pub worktree: PathBuf,
     /// The command asked for the agent's pane and no agent runs: the tool was not told of one.
     pub agent_gone: bool,
+    /// What the task's running agent is told once the tool is open.
+    pub message: Option<AgentMessage>,
 }
 
-/// The diff tool that opened beside the board.
+/// The diff tool that opened, or that ran in this terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedDiff {
     /// As [`PreparedDiff::agent_gone`].
     pub agent_gone: bool,
+    /// The agent runs, and could not be told of the diff.
+    pub agent_untold: bool,
 }
 
 /// Handle for a diff opening off the board's event loop.
 pub type DiffJob = Job<Result<OpenedDiff, DiffError>>;
 
-/// The argv for `request`, with its program found and its agent looked up. The host is asked
-/// only when the command names `{agent_pane}`.
+/// The argv for `request`, with its program found and its agent looked up.
 pub fn prepare_diff(
     request: &DiffRequest,
     host: &mut impl DispatchHost,
@@ -187,7 +192,11 @@ pub fn prepare_diff(
         HostPlatform::Windows => program.clone(),
     };
     let wants_agent = request.settings.uses_agent_pane();
-    let agent_pane = wants_agent.then(|| agent_pane(request, host)).flatten();
+    let message = running_agent(request, host);
+    let agent_pane = message.as_ref().map(|message| match record.host {
+        AgentHost::Rex => rex::block_id(&message.pane),
+        AgentHost::Herdr => message.pane.as_str(),
+    });
     let steps = rendered_steps(&request.task);
     let artifacts = rendered_artifacts(&request.task);
     let base = record
@@ -207,19 +216,20 @@ pub fn prepare_diff(
             base: &base,
         },
         record.base_commit.as_deref().unwrap_or_default(),
-        agent_pane.as_deref(),
+        agent_pane,
     );
     argv[0] = program;
     Ok(PreparedDiff {
         argv,
         worktree,
-        agent_gone: wants_agent && agent_pane.is_none(),
+        agent_gone: wants_agent && message.is_none(),
+        message,
     })
 }
 
-/// The live pane of the agent that was dispatched, as its host's own commands name it. Never
-/// another agent's: one under any other name counts as none.
-fn agent_pane(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<String> {
+/// The agent that was dispatched, in its live pane, and what it is told. Never another agent: one
+/// under any other name counts as none.
+fn running_agent(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<AgentMessage> {
     let record = request.record();
     let assignee = request.task.dispatched_agent();
     // Only the host it runs in can be asked.
@@ -237,10 +247,27 @@ fn agent_pane(request: &DiffRequest, host: &mut impl DispatchHost) -> Option<Str
         }
         PaneAgent::Present { name: None } | PaneAgent::Absent => false,
     };
-    is_it.then(|| match record.host {
-        AgentHost::Rex => rex::block_id(&found.pane).to_string(),
-        AgentHost::Herdr => found.pane,
+    is_it.then(|| AgentMessage {
+        record: record.clone(),
+        agent: expected,
+        pane: found.pane,
+        label: found.label,
+        text: opened_text(request),
     })
+}
+
+fn opened_text(request: &DiffRequest) -> String {
+    let told = format!(
+        "The user is reviewing in `{}`. Use its skill or --help to watch for their notes.",
+        request.settings.tool_name()
+    );
+    delivery_text(request.number, "diff opened", Some(&told))
+}
+
+/// Tell the agent that the tool is open. Whether it runs and could not be told.
+fn tell_agent(prepared: &PreparedDiff, host: &mut impl DispatchHost) -> bool {
+    let message = prepared.message.as_ref();
+    message.is_some_and(|message| deliver_here(message, host) != Delivery::Sent)
 }
 
 /// Open the tool in a pane beside the one tsk runs in.
@@ -260,6 +287,7 @@ pub fn open_diff_with_host(
     }
     Ok(OpenedDiff {
         agent_gone: prepared.agent_gone,
+        agent_untold: tell_agent(&prepared, host),
     })
 }
 
@@ -352,12 +380,12 @@ fn open_pane(
     Ok(())
 }
 
-/// Run the tool in this terminal and wait for it.
+/// Run the tool in this terminal, tell the agent while it is open, and wait for it.
 pub fn run_diff_here(
     request: &DiffRequest,
     prepared: &PreparedDiff,
     host: &mut impl DispatchHost,
-) -> Result<(), DiffError> {
+) -> Result<OpenedDiff, DiffError> {
     let name = &prepared.argv[0];
     let key = own_launcher(&launcher_key(request.record()));
     let mut command = match host.platform() {
@@ -379,12 +407,16 @@ pub fn run_diff_here(
         }
     };
     crate::process::forget_git_repository(&mut command);
-    let ended = wait_for(&mut command);
+    let mut agent_untold = false;
+    let ended = wait_for(&mut command, || agent_untold = tell_agent(prepared, host));
     if ended.is_err() {
         host.remove_launcher(&key);
     }
     match ended {
-        Ok(status) if status.success() || pager_was_quit(status) => Ok(()),
+        Ok(status) if status.success() || pager_was_quit(status) => Ok(OpenedDiff {
+            agent_gone: prepared.agent_gone,
+            agent_untold,
+        }),
         Ok(status) => Err(DiffError::ToolFailed(format!("{name} ended: {status}"))),
         Err(error) => Err(DiffError::ToolFailed(format!(
             "could not run {name}: {error}"
@@ -401,10 +433,20 @@ fn pager_was_quit(status: ExitStatus) -> bool {
     by_signal || status.code() == Some(141)
 }
 
-/// Run `command` to its end. `ctrl+c` and `ctrl+\` are the tool's: a pager stops a search with
+/// Run `command` to its end, and `opened` once it runs. One that ended by then showed nothing to
+/// review.
+fn run_to_end(command: &mut Command, opened: impl FnOnce()) -> std::io::Result<ExitStatus> {
+    let mut child = command.spawn()?;
+    if matches!(child.try_wait(), Ok(None)) {
+        opened();
+    }
+    child.wait()
+}
+
+/// [`run_to_end`]. `ctrl+c` and `ctrl+\` are the tool's: a pager stops a search with
 /// one, and must not be left alone with the terminal by a tsk that died of it.
 #[cfg(unix)]
-fn wait_for(command: &mut Command) -> std::io::Result<ExitStatus> {
+fn wait_for(command: &mut Command, opened: impl FnOnce()) -> std::io::Result<ExitStatus> {
     use std::os::unix::process::CommandExt;
     const KEYS: [libc::c_int; 2] = [libc::SIGINT, libc::SIGQUIT];
     // SAFETY: `signal` with these constants changes only what this process does on the two.
@@ -422,12 +464,12 @@ fn wait_for(command: &mut Command) -> std::io::Result<ExitStatus> {
             Ok(())
         });
     }
-    let ended = command.status();
+    let ended = run_to_end(command, opened);
     restore();
     ended
 }
 
 #[cfg(not(unix))]
-fn wait_for(command: &mut Command) -> std::io::Result<ExitStatus> {
-    command.status()
+fn wait_for(command: &mut Command, opened: impl FnOnce()) -> std::io::Result<ExitStatus> {
+    run_to_end(command, opened)
 }

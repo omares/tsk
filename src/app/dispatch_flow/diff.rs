@@ -56,6 +56,9 @@ pub(in crate::app) fn land_diff(model: &mut BoardModel) {
         Ok(opened) if opened.agent_gone => {
             format!("opened T{number}'s diff · its agent is gone: check where comments go")
         }
+        Ok(opened) if opened.agent_untold => {
+            format!("opened T{number}'s diff · could not tell its agent")
+        }
         Ok(_) => format!("opened T{number}'s diff"),
         Err(error) => error.message(&format!("T{number}")),
     };

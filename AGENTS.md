@@ -939,9 +939,11 @@ migration or design work they imply. What the behaviour *is* lives in the docs
   only from `record present && !record.cleaned && status == started`, never from agent or
   pane state.
 - `[diff] command` takes the same placeholders but `{on}`, and `{base_commit}` and `{agent_pane}`. A
-  diff saves nothing and reaches a pane only through a launcher, as a launch does.
+  diff saves nothing, and its tool reaches a pane only through a launcher, as a launch does.
   `{agent_pane}` is the pane of the agent that the `dispatched` event names, checked by its name:
   a diff tool sends review comments there, so another agent's pane counts as none.
+- Once the tool is open, that agent is told so (`tell_agent`), through the check of a reply. It is never
+  told of a diff that was refused, or that an agent opened: the message says that the user is reviewing.
 - Cleanup never deletes uncommitted work or a branch it cannot confirm is merged into the
   recorded base or the local branch of that name (a failed fetch keeps the branch, unless tsk just
   merged it here), and only removes the recorded worktree
