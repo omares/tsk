@@ -46,6 +46,12 @@ impl LinkedBranches {
         self.lists().known.get(at).cloned()
     }
 
+    /// Whether any background branch lookup is currently in flight.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_pending_asks(&self) -> bool {
+        !self.lists().asking.is_empty()
+    }
+
     /// Ask the machine, and remember the answer. It takes as long as a fetch there does, so
     /// never call it on the event loop.
     pub(crate) fn list(&self, at: &BaseAt) -> Result<Branches, String> {
@@ -63,8 +69,7 @@ impl LinkedBranches {
         listed.map_err(|why| why.reason().to_string())
     }
 
-    /// Have the machine list them, off the event loop.
-    pub(crate) fn ask(&self, at: &BaseAt) {
+    fn ask(&self, at: &BaseAt) {
         if !self.lists().asking.insert(at.clone()) {
             return;
         }

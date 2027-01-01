@@ -17,13 +17,9 @@ pub(super) fn apply_quick_add(
     snapshot: Option<&InvocationSnapshot>,
 ) -> Result<ArmResult, DomainError> {
     // The open list of names takes these keys before the line does.
+    // `Enter` and `shift+Enter` always save as typed.
     let picked = match intent {
         BoardIntent::ExpandQuickAdd => model.pick_completion(None),
-        BoardIntent::QuickAddSave | BoardIntent::QuickAddSaveNext
-            if model.completion_takes_enter() =>
-        {
-            model.pick_completion(None)
-        }
         BoardIntent::QuickAddCompleteAt(index) => model.pick_completion(Some(index)),
         BoardIntent::QuickAddCompleteNext | BoardIntent::QuickAddCompletePrev => {
             model.move_completion(intent == BoardIntent::QuickAddCompleteNext);
@@ -199,6 +195,7 @@ fn apply_to_line(
                 }
             };
             let notes = lifted.notes().unwrap_or_default();
+            let from_board = quick_add.has_board_text;
             let scope = lifted.scope.unwrap_or_else(|| quick_add.scope.clone());
             let snapshot = quick_add.snapshot.as_ref().clone();
             let mut form = BoardForm::capture(
@@ -209,12 +206,15 @@ fn apply_to_line(
             );
             form.title = crate::ui::edit::seeded_draft(&lifted.title);
             form.notes = crate::ui::edit::seeded_draft(&notes);
+            form.title_from_board = from_board;
             form.scope = scope;
+            form.thread_from_board = from_board && lifted.thread.is_some();
             form.thread =
                 crate::ui::edit::seeded_draft(lifted.thread.as_deref().unwrap_or_default());
             form.assignee = lifted.assignee;
             form.env = lifted.env;
             form.base = lifted.base;
+            form.due_from_board = from_board && lifted.due.is_some();
             form.due = crate::ui::edit::seeded_draft(lifted.due.as_deref().unwrap_or_default());
             form.after = lifted.after;
             form.after_ids = lifted.after_ids;

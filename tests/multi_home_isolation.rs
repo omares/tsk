@@ -338,6 +338,19 @@ impl Isles {
         on_a_terminal(self.world(), directory, args, &[])
     }
 
+    /// The notice and the destination of a quick-add agree.
+    fn opens_on_personals_desk(&self, directory: &str, label: &str) {
+        let mut board = self.on_a_terminal(directory, &[]);
+        board.read_until_shown(&["personal is not told of this directory; this is the desk"]);
+        board.send(b"+");
+        board.output_until("add to");
+        let title = PERSONAL.says(&format!("desk in {label}"));
+        board.send(format!("{title}\r").as_bytes());
+        board.read_until("on the desk", || self.has(PERSONAL, &title));
+        quit(board);
+        assert_eq!(self.scope(PERSONAL, &title), TaskScope::Global);
+    }
+
     fn backup(&self) -> PathBuf {
         self.world().0.join("backup.git")
     }
@@ -1300,18 +1313,119 @@ fn case_14_a_forgotten_home_leaves_nothing_behind() {
     let task = ["list", "work:T12"];
     isles.refused_unheard(&isles.outside(), &task, "unknown-home");
     assert_eq!(isles.task(WORK, 12).title, WORK.says("on a train"));
-    // The one that is left needs no name.
+    // Outside Git and in its own checkout the one that is left needs no name.
     let title = PERSONAL.says("goes on");
     isles.ok(&["add", "-t", &title]);
     assert!(isles.has(PERSONAL, &title) && !isles.has(WORK, &title));
-    isles.sealed();
-    // And hears of every directory by then, as the docs say: there is no other to keep one from.
+    isles.ok(&["list"]);
+    isles.ok(&["sync"]);
+    isles.ok(&["status", "T12", "ready"]);
+    let own = PERSONAL.says("at home");
+    isles.ok_at(&isles.checkout(PERSONAL), &["add", "-t", &own]);
+    assert_eq!(isles.scope(PERSONAL, &own), isles.scope(PERSONAL, TWIN));
+
+    // Both clones have the same origin. Nothing of Work's reaches Personal without a choice.
+    let former = isles.checkout(WORK);
     let title = PERSONAL.says("in the clone that was Work's");
-    isles.ok_at(&isles.checkout(WORK), &["add", "-t", &title]);
+    let before = tree(&isles.state());
+    let why = isles.refused_unheard(&former, &["add", "-t", &title], "unknown-home");
+    assert!(why.contains("--home personal"), "{why}");
+    assert_eq!(tree(&isles.state()), before);
+    isles.sealed();
+
+    // Confirming tells Personal where the clone is, and it recognises it from then on.
+    isles.ok_at(&former, &["add", "-t", &title, "--home", PERSONAL.name]);
+    isles.ok_at(&former, &["list"]);
     assert_eq!(isles.scope(PERSONAL, &title), isles.scope(PERSONAL, TWIN));
     let told = ["wire", "disk", "slot"];
     let told = told.map(|place| format!("the {place} of personal has {}", WORK.canary));
     assert_eq!(isles.leaks(), told);
+}
+
+/// A single named Home opens on the desk until the person chooses to share a checkout.
+#[test]
+fn one_named_home_asks_before_it_hears_of_a_repository() {
+    let isles = Isles::new();
+    isles.ok(&["home", "forget", WORK.name]);
+    let world = isles.world();
+    let unknown = world.repository("laptop", NOBODYS, None);
+    let plan = world.0.join("plan.json");
+    let dialled = world.0.join("ssh-words");
+    for (directory, label) in [(&unknown, "new"), (&isles.checkout(WORK), "clone")] {
+        let items = json!([{"title": "on the desk", "project": null},
+                           {"title": NOBODYS, "project": directory}]);
+        std::fs::write(&plan, items.to_string()).expect("plan");
+        let outside = isles.outside();
+        for args in [
+            &["add", "-t", NOBODYS, "-p", directory][..],
+            &["list", "-p", directory],
+            &["add", "--file", plan.to_str().expect("utf-8")],
+        ] {
+            isles.refused_unheard(&outside, args, "unknown-home");
+        }
+        isles.refused_unheard(directory, &["add", "-t", NOBODYS], "unknown-home");
+        isles.refused_unheard(directory, &["list"], "unknown-home");
+        let mut asks = isles.on_a_terminal(directory, &["capture"]);
+        asks.read_until_shown(&[
+            "Which Home is this for?",
+            "The one you choose hears of this directory once you save.",
+            "▸ personal",
+            "Esc discards",
+        ]);
+        asks.send(b"\x1b");
+        assert!(asks.wait_exit(WAIT).success());
+        assert!(!dialled.exists(), "a cancelled capture called somebody");
+
+        isles.opens_on_personals_desk(directory, label);
+    }
+    isles.sealed();
+}
+
+#[test]
+fn one_named_home_checks_every_checkout_before_sending_a_plan() {
+    let isles = Isles::new();
+    isles.ok(&["home", "forget", WORK.name]);
+    let world = isles.world();
+    let known = isles.checkout(PERSONAL);
+    let unknown = world.repository("laptop", "zzzz-unknown", None);
+    assert!(known < unknown, "plans check paths in sorted order");
+    isles.ok(&["list", "-p", &known]);
+    let items = json!([{"title": "first", "project": known},
+                       {"title": NOBODYS, "project": unknown}]);
+    let plan = world.0.join("plan.json");
+    std::fs::write(&plan, items.to_string()).expect("plan");
+    let laptop = tree(&isles.state());
+    let home = tree(&world.state(PERSONAL.machine));
+    let args = ["add", "--file", plan.to_str().expect("utf-8")];
+    isles.refused_unheard(&isles.outside(), &args, "unknown-home");
+    assert_eq!(tree(&isles.state()), laptop);
+    assert_eq!(tree(&world.state(PERSONAL.machine)), home);
+    isles.sealed();
+}
+
+#[test]
+fn one_named_home_keeps_a_broken_checkout_on_the_desk() {
+    let isles = Isles::new();
+    isles.ok(&["home", "forget", WORK.name]);
+    let known = isles.checkout(PERSONAL);
+    isles.ok_at(&known, &["list"]);
+    let git = Path::new(&known).join(".git");
+    std::fs::rename(&git, git.with_extension("saved")).expect("move Git metadata aside");
+    std::fs::create_dir(git).expect("broken repository");
+    isles.refused_unheard(&known, &["list"], "unknown-home");
+    isles.opens_on_personals_desk(&known, "broken checkout");
+    isles.sealed();
+}
+
+#[test]
+fn one_named_home_opens_on_the_desk_without_a_copy() {
+    let isles = Isles::new();
+    isles.ok(&["home", "forget", WORK.name]);
+    let unknown = isles.world().repository("laptop", NOBODYS, None);
+    std::fs::remove_file(isles.slot(PERSONAL).join("mirror.json")).expect("remove copy");
+    isles.refused_unheard(&unknown, &["list"], "home-unreadable");
+    isles.opens_on_personals_desk(&unknown, "unknown checkout");
+    isles.sealed();
 }
 
 /// Case 15. A machine with named Homes runs no agents, and one that runs agents gets no second Home.
@@ -1429,4 +1543,171 @@ fn case_16_the_backup_of_personal_has_nothing_of_work() {
         let is_there = pushed.contains(&PERSONAL.says(words));
         assert_eq!(is_there, words != "theirs", "{words}");
     }
+}
+
+/// Case 17. Quick-add name completion stays strictly inside one Home (directly and from `All`),
+/// hides `!b` on paired devices, makes zero ssh dials, and keeps `shift+H` switch-locked while
+/// quick-add and its list are open.
+#[test]
+fn case_17_quick_add_name_list_stays_within_one_home() {
+    let isles = Isles::new();
+    for side in SIDES {
+        let project_dir =
+            isles
+                .world()
+                .repository(side.machine, &format!("{}-proj", side.canary), None);
+        isles.there(
+            side,
+            &[
+                "add",
+                "-t",
+                &side.says("completable"),
+                "-p",
+                &project_dir,
+                "--thread",
+                &format!("{}-thr", side.canary),
+                "--assignee",
+                &format!("{}-dev", side.canary),
+            ],
+        );
+    }
+
+    // Align wire marks to complete newline boundaries so a concurrent write cannot split a line.
+    let wire_mark = |machine: &str| {
+        let content = isles.world().words_to(machine);
+        content
+            .rsplit_once('\n')
+            .map_or(0, |(whole, _)| whole.len() + 1)
+    };
+
+    // Every frame appended on an existing Home pipe during completion may only be a background
+    // `watch` or `presence` heartbeat — never `branches`, `snapshot`, `add`, `list`, or `run`.
+    let assert_only_heartbeats = |machine: &str, before_len: usize, forbid_canaries: bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let all = loop {
+            let content = isles.world().words_to(machine);
+            if content.len() >= before_len
+                && (content.len() == before_len || content.ends_with('\n'))
+            {
+                break content;
+            }
+            if std::time::Instant::now() >= deadline {
+                break content;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(
+            all.len() >= before_len,
+            "wire log for {machine} shrank below saved mark ({} < {before_len})",
+            all.len()
+        );
+        let full_tail = &all[before_len..];
+        for line in full_tail.lines().filter(|line| !line.trim().is_empty()) {
+            let frame: Value = serde_json::from_str(line).unwrap_or_else(|err| {
+                panic!("unexpected non-JSON wire line on {machine}: {line:?}: {err}")
+            });
+            let method = frame.get("method").and_then(Value::as_str);
+            assert!(
+                matches!(method, Some("watch" | "presence")),
+                "unexpected RPC during completion on {machine}: {line}"
+            );
+        }
+        if forbid_canaries {
+            assert!(
+                !full_tail.contains(PERSONAL.canary) && !full_tail.contains(WORK.canary),
+                "unexpected canary on {machine} wire during completion: {full_tail}"
+            );
+        }
+    };
+
+    // 1) Directly on Personal: `!` hides `!b`, each token lists only Personal's names, `shift+H`
+    // types into the draft instead of switching Homes, and zero new ssh dials run while completing.
+    let mut board = isles.on_a_terminal(&isles.outside(), &["--home", PERSONAL.name]);
+    board.read_until_shown(&["personal \u{25be}", &PERSONAL.says("errand 1")]);
+    let dialled = isles.world().0.join("ssh-words");
+    let work_wire_len = wire_mark(WORK.machine);
+    let personal_wire_len = wire_mark(PERSONAL.machine);
+    let _ = std::fs::remove_file(&dialled);
+
+    board.send(b"+!");
+    board.read_until_screen("lone ! token list hides !b", |rows| {
+        let joined = rows.join("\n");
+        joined.contains("!p project") && joined.contains("tab complete")
+    });
+    assert!(
+        !board.shows("!b base branch"),
+        "paired device must hide !b from the token menu"
+    );
+    // Press shift+H while quick-add completion is open: must stay on Personal, not open switcher.
+    board.send(b"H");
+    board.read_until_screen("shift+H typed into line", |rows| {
+        let joined = rows.join("\n");
+        joined.contains("!H") && joined.contains("personal \u{25be}")
+    });
+    // Backspace `!H` and check `!p `, `!t `, `!a `, `!w ` never show Work's canary.
+    board.send(b"\x7f\x7f");
+    for (token, expected) in [
+        ("!p ", format!("{}-proj", PERSONAL.canary)),
+        ("!t ", format!("{}-thr", PERSONAL.canary)),
+        ("!a ", format!("{}-dev", PERSONAL.canary)),
+        ("!w comp", PERSONAL.says("completable")),
+    ] {
+        board.send(token.as_bytes());
+        board.read_until_screen(&format!("{token} lists personal only"), |rows| {
+            let joined = rows.join("\n");
+            joined.contains(&expected) && joined.contains("tab complete")
+        });
+        assert!(
+            !board.shows(WORK.canary),
+            "{token} leaked work canary onto personal completion"
+        );
+        // Clear the line (`ctrl+u`) for the next token.
+        board.send(b"\x15");
+    }
+    assert!(
+        !dialled.exists(),
+        "autocompleting must make zero new ssh dials"
+    );
+    assert_only_heartbeats(WORK.machine, work_wire_len, true);
+    assert_only_heartbeats(PERSONAL.machine, personal_wire_len, false);
+    board.send(b"\x1b\x1b");
+    quit(board);
+
+    // 2) From All view after picking Personal: Work's names never open completion, Personal's do.
+    let mut all = isles.on_a_terminal(&isles.outside(), &["--home", "all"]);
+    all.read_until_shown(&[PERSONAL.name, WORK.name, &PERSONAL.says("errand 1")]);
+    all.send(b"+");
+    all.output_until("personal \u{b7} online");
+    all.send(b"\r");
+    all.output_until("add to personal");
+    let work_wire_all = wire_mark(WORK.machine);
+    let personal_wire_all = wire_mark(PERSONAL.machine);
+    let _ = std::fs::remove_file(&dialled);
+
+    for token in ["!p ", "!t ", "!a ", "!w "] {
+        all.send(format!("{token}{}", WORK.canary).as_bytes());
+        all.read_until_screen("work query typed", |rows| {
+            rows.join("\n").contains(&format!("{token}{}", WORK.canary))
+        });
+        assert!(
+            !all.shows("tab complete"),
+            "All view quick-add for personal must not complete work's names for {token}"
+        );
+        all.send(b"\x15");
+
+        all.send(format!("{token}{}", PERSONAL.canary).as_bytes());
+        all.read_until_screen("personal query completes", |rows| {
+            rows.join("\n").contains("tab complete")
+        });
+        all.send(b"\x15");
+    }
+    assert!(
+        !dialled.exists(),
+        "All view autocompleting must make zero new ssh dials"
+    );
+    assert_only_heartbeats(WORK.machine, work_wire_all, true);
+    assert_only_heartbeats(PERSONAL.machine, personal_wire_all, false);
+    all.send(b"\x1b\x1b");
+    quit(all);
+    isles.sealed();
 }

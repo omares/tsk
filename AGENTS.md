@@ -412,6 +412,9 @@ migration or design work they imply. What the behaviour *is* lives in the docs
 - A repository that no Home has goes to none, also not to the default Home: a new task would tell that one
   where the repository is and what it is a clone of. A copy that cannot be read stops the guess. Nor does
   the default one hear of a task for a project by a name that is not on its board.
+- A sole named Home needs `Claim::Here` for an unqualified repository or project path. A forgotten
+  Home may have had a clone with the same origin. Keep no record of it. The board withholds the
+  directory until `Routed::hear` confirms the checkout. An unnamed Home keeps its automatic routing.
 - How a board knows a place is a `Claim`: `Here` for that very checkout, `Origin` for a project with the same
   address. `Here` wins the choice of a Home. And it alone lets a Home be told of a place that another one
   has: anyone may have a project with that address, and it says nothing of a checkout of somebody else.
@@ -810,8 +813,7 @@ migration or design work they imply. What the behaviour *is* lives in the docs
 - The project picker paints and acts on one list, `ProjectPickerState`, which
   `sync_from_domain` refreshes. Never rebuild the options while painting.
 - A sign on the quick-add line (`#auth`) is a token only for a name the board knows or one picked
-  from its list, and never when pasted: `#123` belongs in the title. `Enter` saves the line as typed until
-  the list's cursor was moved.
+  from its list, and never when pasted: `#123` belongs in the title. `Enter` always saves the line as typed.
 - A drag copies by position, never by matching text. Painters declare what can be copied
   (`QueueHitMap::copyable`) and which rows scroll (`scrolled`), for the focused column only.
 - Anything painted on the status-row slot hides `status_message`. A surface living

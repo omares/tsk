@@ -30,6 +30,9 @@ pub(in crate::ui::board) struct QuickAddState {
     pub(in crate::ui::board) default: TaskScope,
     /// The list of names and what the line's signs mean.
     pub(in crate::ui::board) names: NameState,
+    /// Whether any board-supplied completion was inserted into `title`. Once set, `title`
+    /// never survives Home revocation on `Not saved` (matching `typed_card.rs`'s rule).
+    pub(in crate::ui::board) has_board_text: bool,
 }
 
 impl QuickAddState {
@@ -50,6 +53,7 @@ impl QuickAddState {
             scope,
             env: None,
             names,
+            has_board_text: false,
         }
     }
 }
@@ -67,6 +71,13 @@ impl BoardModel {
             .as_ref()
             .map(|quick_add| quick_add.title.value())
             .unwrap_or("")
+    }
+
+    /// Whether the quick-add line received board-supplied text from name completion.
+    pub(in crate::ui::board) fn quick_add_has_board_text(&self) -> bool {
+        self.quick_add
+            .as_ref()
+            .is_some_and(|quick_add| quick_add.has_board_text)
     }
 
     /// Whether a quick-add draft is open: the status-row line or its expanded page.
@@ -132,6 +143,7 @@ impl BoardModel {
                 quick_add.title = seeded_draft("");
                 quick_add.env = None;
                 quick_add.names = NameState::default();
+                quick_add.has_board_text = false;
             }
             self.ui.set_quick_add();
         } else {

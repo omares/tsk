@@ -38,6 +38,8 @@ Press `Tab` on the line to open the full draft in Notes. It holds the task page'
 | Desk or Projects view | The board's launch repository inside Git; desk outside Git |
 | Herdr or Rex popup | The focused pane's repository inside Git; desk outside Git |
 
+When a named Home opens on the desk because it cannot recognise the checkout, quick-add defaults to the desk. Run `tsk --home <name>` to confirm the checkout.
+
 Title tokens or the draft's Scope field change the destination. Archived projects cannot receive new tasks. Launching inside an archived project: [Done drawer and archive](/docs/board/#done-drawer-and-archive).
 
 ## Title tokens
@@ -93,21 +95,22 @@ Five tokens also have a one-sign form:
 
 ## Name list
 
-A list of names opens over the line while you type a token or a sign. A lone `!` lists the tokens.
+A list of names opens over the quick-add line on the board while you type a title token or a sign. A lone `!` lists the tokens.
 
 | Action | Key |
 | --- | --- |
 | Put the marked name into the line | `Tab`, or click a name |
 | Move through the names | `↑` / `↓` |
-| Save as typed; after `↑` or `↓`, put the marked name into the line | `Enter` or `shift+Enter` |
-| Close the list, and keep a word with a sign as text | `Esc` |
+| Save as typed | `Enter` or `shift+Enter` |
+| Close the list, and keep a word with a sign as text (`Tab` opens details again) | `Esc` |
 
 - Typing narrows the list. Names that start with what you typed come first.
-- Up to 8 names show at once. A count such as `3/24` says there are more, and the list scrolls.
+- Long lists scroll and show a count such as `3/24`. Long names wrap instead of cutting off.
 - `>` and `!w` also search task titles.
-- A project goes in by its title, or by its folder name when the title has several words.
-- A name the board does not know, such as `#later` or `@dana`, is offered last as a new thread or a person. Pick it to use it.
-- Branches come from the disk, without fetching.
+- A project goes in by its one-word title, or by its unique folder name when the title has several words.
+- After a sign, a name the board does not know, such as `#later` or `@dana`, is offered last as a new thread or a person. Pick it to use it.
+- Branches come from the local disk or the machine's last known list, without fetching. On a paired device, `!b` is hidden from the `!` list.
+- The Herdr, Rex, and `tsk capture` popups open the full draft directly rather than the quick-add line.
 
 ## Thread names
 
@@ -145,7 +148,7 @@ The title starts empty: Rex cannot pass along selected text. To open the popup f
 
 `tsk capture` opens the same capture flow in your terminal, as does `TSK_MODE=capture tsk`. It exits after a save or a discard. `--state-dir <dir>` saves into another store ([`tsk capture`](/docs/cli/#commands)).
 
-On a machine with [several Homes](/docs/environments/#several-homes), the task goes to the Home that has the directory you are in. `--home work` names one. This holds for the Herdr and Rex popups too.
+On a machine with [named Homes](/docs/environments/#several-homes), the task goes to the Home that has the directory you are in. `--home work` names one. This holds for the Herdr and Rex popups too.
 
 When tsk cannot tell which Home it is, it asks before the draft opens:
 

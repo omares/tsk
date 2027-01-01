@@ -559,6 +559,7 @@ impl BoardModel {
         self.snapshot = Arc::new(BoardSnapshot::from_domain(state));
         if let Some(quick_add) = self.quick_add.as_mut() {
             quick_add.names.known.take();
+            quick_add.names.branches.borrow_mut().clear();
         }
         self.drop_stale_view();
         self.hidden_assignees = state.hidden_assignees().clone();
@@ -645,6 +646,7 @@ impl BoardModel {
         let pinned_edit = self.task_edit_save.as_ref().map(|pending| pending.id);
         let pinned_quick_add = self.quick_add_save.as_ref().map(|pending| pending.id);
         self.finish_quick_add_save();
+        self.refresh_quick_add_on_sync(state);
         self.finish_task_edit_save();
         self.finish_step_editor_save();
         self.finish_project_title_save();

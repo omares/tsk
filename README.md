@@ -12,7 +12,7 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
 
 ### Add tasks
 
-- **Quick-add completion:** complete projects, threads, assignees, branches, and tasks while you type, with short signs such as `@claude` and `#auth` ([#392](https://github.com/smarzban/tsk/pull/392)).
+- **Short signs:** type `@claude`, `#auth`, `+atlas`, `=main`, or `>T202` on the quick-add line instead of `!a claude`, `!t auth`, and so on. They complete from the same list as the `!` tokens, which upstream has ([#404](https://github.com/smarzban/tsk/pull/404)).
 
 ### Launch agents
 
@@ -32,7 +32,6 @@ This is a fork of [smarzban/tsk](https://github.com/smarzban/tsk) with these fea
 - **Go to the agent:** go to the tab or pane of the agent that works on the task, with `ctrl+g` or `tsk focus T12`. In Rex only.
 - **Review diff:** check a task's changes right from tsk in your favorite diff tool, with `i` or `tsk diff T12`. Set the tool as `[diff] command` in `config.toml` ([#391](https://github.com/smarzban/tsk/pull/391)).
   - **Tell the agent:** when the diff opens, the task's agent gets a message that you are reviewing, and in which tool.
-- **Pull request setting:** control whether agents are asked to open a pull request. Turn it off completely with `pull_request = "off"` in `config.toml`. Without a Git remote, agents are asked for commits only ([#393](https://github.com/smarzban/tsk/pull/393)).
 - **Merge without a pull request:** `m` on the cleanup card, or `--merge`, merges a task into your local base, marks it done, and cleans up.
 
 ### Install this fork

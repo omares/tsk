@@ -213,6 +213,9 @@ pub(in crate::app) fn handle_board_intent_with_host(
             // that Home sends next shows what came of it.
             if let Some(trouble) = model.take_sync_card() {
                 store.settle_sync(trouble, intent == BoardIntent::SyncKeepMine);
+                if !store.has_delete_to_undo() {
+                    model.clear_delete_notice_for(model.own_slot());
+                }
             }
             return Ok(false);
         }
@@ -801,6 +804,9 @@ pub(in crate::app) fn handle_board_intent_with_host(
         if here.is_none() {
             store.adopt_settings(model);
             model.sync_from_domain(domain);
+            if !store.has_delete_to_undo() {
+                model.clear_delete_notice_for(model.own_slot());
+            }
         }
         let said = model.message().map(str::to_string);
         let said = said.filter(|said| Some(said) != said_before.as_ref());
